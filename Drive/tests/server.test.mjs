@@ -7,13 +7,14 @@ import {join} from 'node:path';
 import {Duplex} from 'node:stream';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createCollector} from '../server.mjs';
+import {createCollector,exportCsv} from '../server.mjs';
 import {Study} from '../src/study.js';
 
 const entry = fileURLToPath(new URL('../server.mjs',import.meta.url));
 const token = 'demo-token-for-isolated-tests';
 const url = '/api/sessions';
-const telemetry = 'time_ms,station_m,speed_mph,steer,brake,throttle,x_m,z_m,offset_m,space,frame_ms,width_px,height_px,cruise\n';
+const telemetryV1 = 'time_ms,station_m,speed_mph,steer,brake,throttle,x_m,z_m,offset_m,space,frame_ms,width_px,height_px,cruise\n';
+const telemetry = telemetryV1.trim() + ',wheel_rad,heading_rad,yaw_rate,ax_mps2,ay_mps2,rpm,gear,input_device,lead_gap_m,collision,signal\n';
 function setup(t, options) {
   const directory = mkdtempSync(join(tmpdir(),'road-study-'));
   t.after(() => rmSync(directory,{recursive:true,force:true}));
@@ -42,10 +43,10 @@ async function request(server,path,data,headers = {}) {
   const payload = raw.slice(raw.indexOf('\r\n\r\n')+4);
   return {status:Number(raw.split(' ')[1]),body:payload.startsWith('{') ? JSON.parse(payload) : payload};
 }
-function scenario({subject='P003',route='urban',mode='mixed'} = {}) {
+function scenario({subject='P003',route='urban',mode='mixed',legacy=false} = {}) {
   const study = new Study({id:route},mode,subject);
   const id = randomUUID(), createdAt = '2026-12-13T20:00:00.000Z';
-  let trace = telemetry;
+  let trace = legacy ? telemetryV1 : telemetry;
   return study.signs.map((sign,i) => {
     const t = i*10000;
     if (i === 1) study.update(sign.onset-1,t-50,34,false,true); // global count changes on earlier rows
@@ -54,7 +55,9 @@ function scenario({subject='P003',route='urban',mode='mixed'} = {}) {
     study.update(sign.onset+10,t+430,33,true,false);
     study.update(sign.onset+54,t+5001,29,false,false);
     if (i===5) study.finish(t+6000);
-    trace += [t,sign.onset,34,-0.42,0,1,10,-30,-0.001,0,16.67,3840,2160,1].join(',')+'\n';
+    const sample = [t,sign.onset,34,-0.42,0,1,10,-30,-0.001,0,16.67,3840,2160,1];
+    if (!legacy) sample.push(-0.12,0.025,-0.08,1.35,-0.2,1805,3,i%4,i ? 22.4 : '',i%3,(i%3)-1);
+    trace += sample.join(',')+'\n';
     return {id,subject,route,mode,createdAt,state:i===5?'complete':'partial',trials:study.csv(),telemetry:trace};
   });
 }
@@ -172,4 +175,57 @@ test('change-only protocol reaches disk with previous display metadata',async t=
   const tampered=first.trials.trim().split('\n');
   const row=tampered[1].split(','); row[22]='75';tampered[1]=row.join(',');
   assert.equal((await request(server,url,{...first,trials:tampered.join('\n')})).status,422);
+});
+
+test('driver dynamics are numeric with optional blanks and defined control codes',async t=>{
+  const {server,directory} = setup(t);
+  const [run] = scenario();
+  const sample = run.telemetry.trim().split('\n')[1].split(',');
+  const encode = values => telemetry + values.join(',') + '\n';
+  for (const [name,value] of [['input_device','4'],['collision','1.5'],['signal','-2'],
+                              ['rpm','Infinity'],['ax_mps2','NaN'],['lead_gap_m','=2+3'],['gear','D']]) {
+    const invalid = sample.slice();
+    invalid[telemetry.trim().split(',').indexOf(name)] = value;
+    assert.equal((await request(server,url,{...run,telemetry:encode(invalid)})).status,422,name);
+  }
+  assert.equal((await request(server,url,{...run,telemetry:encode(sample.slice(0,24))})).status,422);
+  assert.deepEqual(readdirSync(join(directory,'sessions')),[]);
+  const blanks = encode(sample.map((v,i) => i < 14 ? v : ''));
+  assert.equal((await request(server,url,{...run,telemetry:blanks})).status,201);
+  const v1 = telemetryV1 + sample.slice(0,14).join(',') + '\n';
+  assert.equal((await request(server,url,{...run,telemetry:v1})).status,409);
+});
+
+test('mixed exports align old and current columns and retain vehicle and trial versions',async t=>{
+  const {server,directory} = setup(t);
+  const original = scenario({legacy:true}).at(-1);
+  original.trials = original.trials.trimEnd().split(/\r?\n/).map(line=>line.split(',').slice(0,22).join(',')).join('\r\n');
+  const intermediate = scenario({legacy:true,mode:'change'}).at(-1);
+  const current = scenario({mode:'change'}).at(-1);
+  for (const record of [original,intermediate,current]) {
+    assert.equal((await request(server,url,record)).status,201);
+  }
+  const {out,count} = exportCsv(directory);
+  assert.equal(count,3);
+  function rows(name) {
+    const [header,...rows] = readFileSync(join(out,name+'.csv'),'utf8').trim().split('\r\n');
+    const columns = header.split(',');
+    for (const row of rows) assert.equal(row.split(',').length,columns.length);
+    return {header,rowsFor:id=>rows.filter(line=>line.startsWith(id+',')).map(line=>line.split(','))};
+  }
+  const summary = rows('sessions'), trace = rows('telemetry'), trials = rows('trials');
+  assert.ok(summary.header.endsWith(',schema_version'));
+  assert.equal(trace.header,'session_id,created_at,state,' + telemetry.trim());
+  assert.equal(summary.rowsFor(current.id)[0].at(-1),'2');
+  for (const record of [original,intermediate]) {
+    assert.equal(summary.rowsFor(record.id)[0].at(-1),'1');
+    assert.ok(trace.rowsFor(record.id).every(row=>row.slice(-11).every(v=>v==='')));
+  }
+  assert.deepEqual(trials.rowsFor(original.id)[0].slice(-3),['','','']);
+  assert.ok(trials.rowsFor(intermediate.id)[0].at(-3));
+  assert.deepEqual(trace.rowsFor(current.id).map(row=>row.slice(3).join(',')),current.telemetry.trim().split('\n').slice(1));
+  for (const record of [original,intermediate,current]) {
+    const file = join(directory,'sessions',record.id+'.json');
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),record);
+  }
 });

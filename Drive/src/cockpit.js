@@ -1,7 +1,7 @@
 // Separate interior camera keeps close surfaces out of the road camera's depth range.
 import * as T from 'three';
 
-export function makeCockpit() {
+export function makeCockpit(mirrorMap = null, driverMap = null) {
   const scene = new T.Scene();
   const f = 1050, camera = new T.PerspectiveCamera(2 * Math.atan(540 / f) * 180 / Math.PI, 16 / 9, 10, 4900);
   const materials = new Set(), maps = new Set(), batches = new Map();
@@ -98,158 +98,311 @@ export function makeCockpit() {
   weave.wrapS = weave.wrapT = T.RepeatWrapping;
   const grille=mat({map:weave});
   function strip(m, left, right, top, bottom, back, fore=back, repeat=1, layers=1) {
-    surface(m,48,layers,(u,v)=>{
+    surface(m,Math.max(4,Math.ceil((right-left)/34)),layers,(u,v)=>{
       const x=left+(right-left)*u;
       return front(x,top(x)*(1-v)+bottom(x)*v,back*(1-v)+fore*v);
     },repeat);
   }
-  const sill = x => 802 - .000030*(x-1120)**2;
+  // The cabin is laid out along sight lines of a 16:9 driver-eye frustum.
   const shift = (fn,dy) => x=>fn(x)+dy;
-  strip(seal,-40,1960,shift(sill,-10),shift(sill,4),3600);
-  strip(lining,-40,1960,sill,shift(sill,159),3560,2400,7,8);
-  strip(hide,-40,1960,shift(sill,142),()=>1180,2390,2180,6,6);
-  strip(grille,380,1660,shift(sill,13),shift(sill,24),3150,3040,4);
-  strip(trim,380,1660,shift(sill,22),shift(sill,26),3025);
-  for(const offset of [119,125]) for(let x=8;x<1920;x+=11) {
-    surface(stitch,1,1,(u,v)=>front(x+u*7, sill(x+u*7)+offset+2*v,2460));
+  const lerp = (a,b,t) => a + (b-a)*t;
+  const clamp = (n,a,b) => Math.min(b,Math.max(a,n));
+  const gauss = (x,c,r) => Math.exp(-(((x-c)/r)**2));
+  const alloy = mat({color:0x9c9d9b,roughness:.35,metalness:.24},true);
+  const obsidian = mat({color:0x141618,roughness:.33,metalness:.11},true);
+  const shell = gradient(['#333a3e','#15181b','#0e1012','#07090a','#181d20','#0b0d0f'],6);
+  const suede = gradient(['#1a1c20','#424649','#505457','#34383b','#26272b','#131517'],21);
+  const silver = gradient(['#242523','#888985','#e8eff4','#72767b','#adb3b5','#424749','#191a1a'],12,true);
+  const gunmetal = gradient(['#171919','#383c3f','#1b1c1f','#1a1e22','#0d1116'],7,true);
+  // Rounded in perspective, with each trim piece following its own curved envelope.
+  function panel(m,x,y,w,h,r,d,{slope=0,skew=0,arch=0,taper=0,bow=0,dz=0,crop,flip=false}={}) {
+    const before = batches.get(m)?.uv.length||0;
+    surface(m,w>300?16:w>36?6:2,h>75?16:h>26?6:4,(u,v)=>{
+      const dy=Math.max(0,r-h*Math.min(v,1-v));
+      const inset=r-Math.sqrt(Math.max(0,r*r-dy*dy));
+      const dx=(u-.5)*(w-inset*2+taper*(.5-v));
+      return front(x+dx+skew*(v-.5),y+(v-.5)*h+dx*slope+arch*(2*u-1)**2,
+        d+dz*(u-.5)+bow*(2*u-1)**2);
+    });
+    if(crop||flip) {
+      const uv=batches.get(m).uv,[u0,v0,du,dv]=crop||[0,0,1,1];
+      for(let k=before;k<uv.length;k+=2){
+        uv[k]=u0+(flip?1-uv[k]:uv[k])*du;
+        uv[k+1]=v0+uv[k+1]*dv;
+      }
+    }
   }
-  // Front quarter trim and the A-pillars taper toward the body side.
-  for (const mirror of [false,true]) {
-    const edge=y=>-63+y*.146+Math.pow(y/830,8)*105;
-    const pillar=(m,from,to,d,end=926)=>{
-      surface(m,48,4,(u,v)=>{
-        const y=u*end;
-        const x=edge(y)-from-(to-from)*v;
-        return front(mirror?1920-x:x, y, d+140*u);
-      });
+
+  // Wraparound laminated windshield, upper frit band and shaded headlining.
+  const glare=image(1024,512,(c,w,h)=>{
+    const g=c.createLinearGradient(0,0,0,h);
+    g.addColorStop(0,'rgba(10,41,44,.38)'); g.addColorStop(.28,'rgba(24,61,63,.085)');
+    g.addColorStop(.58,'rgba(70,123,120,.008)');g.addColorStop(.82,'rgba(82,143,135,.022)');
+    g.addColorStop(1,'rgba(200,226,235,.15)');
+    c.fillStyle=g;c.fillRect(0,0,w,h);
+    const glint=c.createLinearGradient(670,0,920,190);
+    for(const [x,a] of [[0,0],[.42,.055],[.44,0],[.6,.053],[1,0]]) {
+      glint.addColorStop(x,'rgba(248,243,214,'+a+')');
+    }
+    c.fillStyle=glint;c.fillRect(0,0,w,h);
+    for(let n=0;n<220;n++) {
+      c.fillStyle='rgba(247,254,255,'+(.065+rand()*.19)+')';
+      c.fillRect(w*rand(),h*rand(),rand()*.9+.1,.75);
+    }
+  });
+  strip(mat({map:glare,transparent:true,depthWrite:false}),-80,2000,()=>-60,()=>794,2920,3690,1,8);
+  const roof=x=>29+67*((x-1180)/1220)**2;
+  strip(seal,-160,2140,()=>-198,shift(roof,23),2740,2530,7);
+  strip(suede,-160,2140,()=>-140,roof,2410,2380,7);
+  strip(trim,-160,2140,shift(roof,-4),shift(roof,4),2490,2460);
+  const ceramic=image(256,64,c=>{
+    c.fillStyle='#0b1012';
+    for(let i=0;i<32;i++) for(let j=0;j<7;j++) {
+      c.beginPath(); c.arc(i*8+2+(j%2)*4,j*8+5,3.7-j*.45,0,TAU); c.fill();
+    }
+  });
+  ceramic.wrapS=T.RepeatWrapping;
+  strip(mat({map:ceramic,transparent:true}),0,2000,shift(roof,21),shift(roof,40),2610,2630,24);
+  const bodyEdge = gradient(['#050708','#24292d','#101215','#020305'],5);
+  // Driver's A-pillar is closer and broader. Its lower junction meets the door sail.
+  for(const left of [true,false]) {
+    const windEdge=y=>left
+      ? 358-.102*y+.000039*y*y+78*gauss(y,22,91)+30*gauss(y,818,88)
+      : 1849+.184*y-73*gauss(y,23,90)-128*gauss(y,806,84);
+    const pillar=(m,from,to,d)=>{
+      surface(m,68,6,(u,v)=>{
+        const y=u*(left?823:819)-60, width=(left?1:.78)*lerp(1.01,.65,u);
+        const x=windEdge(y)+(left?-1:1)*width*lerp(from,to,v);
+        return front(x,y,d+300*u-16*sin(pi*v));
+      },3);
     };
-    pillar(seal,0,13,2280,790);
-    pillar(black,12,40,2240,798);
-    pillar(lining,39,124,2200,802);
-    pillar(black,123,270,2170,806);
-    pillar(seal,112,124,2160,802);
-    const endX=mirror?1630:-30;
-    strip(hide,endX,endX+320,shift(sill,3),shift(sill,154),2300,2140,1);
-    strip(grille,endX+41,endX+236,shift(sill,28),shift(sill,72),2180,2130,1.6);
-    strip(rubber,endX+41,endX+236,shift(sill,69),shift(sill,73),2100);
+    pillar(seal,0,14,2310);
+    pillar(bodyEdge,13,46,2280);
+    pillar(trim,43,48,2240);
+    pillar(suede,47,144,2110);
+    pillar(black,143,167,2030);
+    pillar(seal,166,184,2010);
+    const bottom=x=>left?690+.22*x:746-.16*(x-1720);
+    if(left) strip(black,-200,315,bottom,()=>1220,2600,1690);
   }
-  // Instrument binnacle, with a double-stitched leading edge and a shaded recess.
-  const arch=x=>742+32*((x-960)/355)**2+99*((x-960)/355)**6;
-  const brow=x=>arch(x)+37;
-  strip(hide,580,1340,arch,shift(arch,44),2610,2030,4,8);
-  strip(black,580,1340,brow,()=>1160,2010,1940,3,7);
-  strip(seal,580,1340,shift(arch,33),shift(arch,42),1990);
-  strip(shadow,613,1307,shift(brow,10),()=>1120,1950);
-  strip(trim,617,1303,shift(brow,15),shift(brow,20),1940);
-  for(let x=599;x<1320;x+=8) for(const y of [22,27]) {
-    surface(stitch,1,1,(u,v)=>front(x+5*u,arch(x+5*u)+y+1.55*v,2030));
+  const mask=mat({color:0x0c1112});
+  // The externally supplied rear camera renders straight backward; mirror only once.
+  const mirror=mirrorMap?mat({map:mirrorMap,color:0xe1efec}):gradient(['#91b3bd','#b4c7c6','#4c6256','#414a49','#2c3739']);
+  const glareLayer=mat({transparent:true,depthWrite:false,map:image(512,160,(c,w,h)=>{
+    const g=c.createLinearGradient(0,0,w*.32,h);
+    for(const [t,a] of [[0,.24],[.45,.036],[.63,.07],[.64,.025],[.95,0],[1,.025]]) g.addColorStop(t,'rgba(225,244,246,'+a+')');
+    c.fillStyle=g;c.fillRect(0,0,w,h);
+    const g2=c.createLinearGradient(0,0,0,h);
+    g2.addColorStop(0,'rgba(0,10,16,.27)');g2.addColorStop(.24,'rgba(0,10,16,0)');g2.addColorStop(.84,'rgba(0,10,16,0)');
+    g2.addColorStop(1,'rgba(10,18,20,.19)');c.fillStyle=g2;c.fillRect(0,0,w,h);
+  })});
+  // Reflective glass is recessed in a molded pod, including a dimmer and light sensor.
+  panel(mask,1497,28,179,144,37,2410,{taper:72,skew:-6});
+  panel(black,1482,69,58,109,21,2240,{skew:-22});
+  const pod={slope:.017,skew:-7,arch:-2,taper:15,bow:12,dz:22};
+  panel(shell,1488,127,502,166,43,1904,pod);
+  panel(trim,1488,124,488,153,34,1887,pod);
+  panel(shadow,1488,124,481,149,31,1877,pod);
+  panel(mirror,1488,123,471,136,26,1864,{...pod,flip:true});
+  panel(glareLayer,1488,123,471,136,26,1859,pod);
+  panel(black,1487,207,71,17,7,1850,{skew:-5});
+  panel(basic(0x7abb83),1511,199,4,3,1,1830);
+  if(mirrorMap) {
+    const side={skew:27,slope:.056,arch:5,taper:14,bow:9};
+    panel(obsidian,104,690,164,46,15,2890,{skew:48,slope:.27});
+    panel(shell,76,621,233,131,46,2840,side);
+    panel(black,77,619,218,116,37,2810,side);
+    const wing=driverMap?mat({map:driverMap,color:0xe2edeb}):mirror;
+    panel(wing,77,620,202,100,29,2795,{...side,flip:true});
+    panel(glareLayer,77,620,202,100,29,2788,side);
   }
-  // Recessed vents and satin-aluminum strips.
-  function airVent(x1,x2,top) {
-    const span=x2-x1;
-    for(const [m,dx,dy,h,d] of [
-      [black,-11,-10,134,1960],[bright,-6,-4,120,1935],[trim,-2,0,111,1920],[shadow,3,5,100,1900]
-    ]) strip(m,x1+dx,x2-dx,shift(top,dy),shift(top,dy+h),d,d,2);
-    for(let i=1;i<8;i++) {
-      const x=x1+span*i/8;
-      strip(black,x-2,x+3,shift(top,4),shift(top,105),1890);
+
+  // Full-width padded dashboard. The top catches sky light, dropping into shadow at the waterfall.
+  const sill=x=>772-.000026*(x-1140)**2-15*gauss(x,200,220);
+  const lip=x=>854-45*gauss(x,410,410)-28*gauss(x,1860,390);
+  const belt=x=>1041-65*gauss(x,285,385)-77*gauss(x,1990,515);
+  strip(seal,-180,2100,shift(sill,-15),shift(sill,6),3570);
+  strip(lining,-160,2100,sill,lip,3480,2630,6,8);
+  strip(grille,410,1750,shift(sill,10),shift(sill,21),3060,3010,4);
+  strip(trim,410,1750,shift(sill,21),shift(sill,24),2990);
+  strip(hide,-140,2140,shift(lip,-12),belt,2510,2200,7,9);
+  strip(gunmetal,-180,2120,shift(belt,-19),()=>1250,2170,2020,5,4);
+  strip(silver,-180,2120,shift(belt,-24),shift(belt,5),2150,2090,5,4);
+  strip(trim,-180,2120,shift(belt,4),shift(belt,11),2090,2060,5);
+  function seam(path,x0,x1,y,d,step=8){
+    strip(rubber,x0,x1,shift(path,y),shift(path,y+1.4),d+3,d+3);
+    for(let x=x0;x<x1;x+=step) {
+      surface(stitch,1,1,(u,v)=>front(x+step*.68*u,path(x+step*.68*u)+y+1.9*v,d));
+    }
+  }
+  seam(lip,0,1980,16,2380); seam(lip,0,1980,22,2375);
+  // Door cap and tweeter at base of the driver-side window.
+  strip(hide,-150,251,x=>701+x*.16,()=>1100,2300,2020);
+  panel(trim,245,982,11,469,5,2010,{skew:-11});
+  strip(trim,-210,243,x=>773+.36*x,x=>788+.36*x,2010,1960);
+  strip(black,-160,243,x=>782+.36*x,()=>1210,1930,1640);
+  strip(silver,-210,243,x=>811+.43*x,x=>832+.43*x,1850);
+  strip(shell,-210,243,x=>831+.43*x,()=>1250,1820,1450);
+  panel(trim,104,763,177,46,20,2190,{skew:22,slope:.18});
+  panel(grille,104,763,164,34,16,2160,{skew:22,slope:.18});
+  panel(black,109,992,184,72,29,1650,{slope:.13,taper:10});
+  panel(silver,120,986,120,20,9,1610,{slope:.12,skew:-15});
+  // Swept multi-vane vents with radiused corners, rotating louvers and knurled adjusters.
+  function airVent(x,y,w,h,slope,skew) {
+    const style={slope,skew,arch:4,taper:18,bow:7};
+    for(const [m,by,r,d] of [[shell,33,35,2040],[bright,22,31,2025],[gunmetal,15,28,2010],[trim,7,25,1995],[shadow,0,23,1970]]) {
+      panel(m,x,y,w+by,h+by,r,d,style);
+    }
+    for(let j=-3;j<=3;j++) {
+      panel(black,x+j*w/8,y+j*w/8*slope,6,h-6,3,1950,{slope,skew:skew*.8});
     }
     for(let j=0;j<6;j++) {
-      const y=8+j*16;
-      strip(vent,x1+5,x2-5,shift(top,y),shift(top,y+13),1880,1870,2);
-      strip(trim,x1+5,x2-5,shift(top,y),shift(top,y+2),1860);
+      const v=(j+.5)/6-.5, yr=y+v*h, xr=x+skew*v;
+      const ww=w-12-18*v-18*(2*v)**6;
+      const opt={slope,skew:1.5,arch:3,bow:7};
+      panel(vent,xr,yr,ww,h/7.5,4,1930,opt);
+      panel(trim,xr,yr-6,ww-3,2.6,1,1924,opt);
     }
-    const mid=(x1+x2)/2;
-    strip(trim,mid-35,mid+35,shift(top,42),shift(top,72),1840);
-    strip(bright,mid-32,mid+32,shift(top,45),shift(top,61),1830);
-    strip(black,mid-30,mid+30,shift(top,58),shift(top,69),1820);
+    panel(shell,x,y,89,34,9,1900,{slope});
+    panel(bright,x,y-3,80,19,6,1890,{slope});
+    panel(black,x,y-1,74,8,2,1880,{slope});
+    for(let j=-6;j<=6;j++) {
+      surface(trim,1,1,(u,v)=>front(x+4*j+2*u,y-4+6*v+(4*j)*slope,1870));
+    }
   }
-  const belt=x=>973-0.000061*(x-973)**2;
-  strip(trim,-30,1960,shift(belt,-14),shift(belt,52),2120,2090,4);
-  strip(bright,-30,1960,shift(belt,-12),shift(belt,21),2080,2055,6);
-  strip(black,-30,1960,shift(belt,20),shift(belt,51),2050,2040,4);
-  strip(trim,-20,186,shift(sill,37),()=>1180,2000,1770,1);
-  strip(black,-20,175,shift(sill,44),()=>1180,1760,1750,1);
-  airVent(244,526,x=>871+.088*(x-245));
-  airVent(1387,1726,x=>902-.058*(x-1387));
-  airVent(1810,2115,x=>878-.058*(x-1810));
-  strip(black,1735,1800,()=>876,()=>1008,1900);
+  airVent(385,905,263,120,.116,27);
+  airVent(1559,940,294,126,-.104,-13);
+  airVent(1986,897,304,126,-.104,-13);
+  panel(gunmetal,1769,917,91,152,15,1950,{slope:-.10,skew:-12});
+  panel(black,1771,886,78,73,12,1930,{slope:-.10,skew:-5});
   const triangle=image(128,128,c=>{
-    c.beginPath(); c.moveTo(64,14); c.lineTo(121,111); c.lineTo(7,111); c.closePath();
-    c.strokeStyle='#c43b2e'; c.lineWidth=10; c.stroke();
-    c.fillStyle='#95241b'; c.fill();
+    c.beginPath();c.moveTo(64,14);c.lineTo(121,111);c.lineTo(7,111);c.closePath();
+    c.strokeStyle='#e25348';c.lineWidth=9;c.stroke();
+    c.fillStyle='#a83127';c.fill();
   });
-  strip(mat({map:triangle,transparent:true}),1749,1787,()=>916,()=>954,1880);
-  // Backlit instrument cluster. Only the two needles and numeric readout change each frame.
-  const cluster=image(1536,640,(c,w,h)=>{
-    c.scale(2,2);
-    c.fillStyle='#06090d'; c.fillRect(0,0,768,320);
-    const glow=c.createLinearGradient(0,0,0,320);
-    glow.addColorStop(0,'#17212c'); glow.addColorStop(.6,'#090e16'); glow.addColorStop(1,'#05070b');
-    c.fillStyle=glow; c.fillRect(0,0,768,320);
-    c.textAlign='center'; c.textBaseline='middle';
-    function clock(x,y,n,end,step,caption) {
-      c.save(); c.translate(x,y);
-      function ring(r,color,width) {
-        c.strokeStyle=color; c.lineWidth=width; c.beginPath();c.arc(0,0,r,0,TAU);c.stroke();
+  panel(mat({map:triangle,transparent:true}),1772,884,32,32,1,1920,{slope:-.1,skew:1});
+  panel(trim,1767,957,75,47,7,1910,{slope:-.1});
+  panel(bright,1767,954,52,21,5,1900,{slope:-.1});
+  strip(silver,1400,2080,x=>1036-.099*(x-1400),x=>1042-.099*(x-1400),2010);
+  strip(shell,1400,2080,x=>1042-.099*(x-1400),()=>1200,2000,1830);
+  // A raised cowl merges into the two vent surrounds. The opening narrows
+  // towards the top and covers only the area behind the three instruments.
+  const arch=x=>696+48*((x-960)/395)**2+116*((x-960)/395)**6;
+  const recess=x=>747+68*((x-960)/332)**2+96*((x-960)/332)**8;
+  strip(hide,515,1405,arch,shift(arch,71),2520,1960,4,8);
+  strip(black,522,1398,shift(arch,57),()=>1145,1950,1860,3,6);
+  strip(trim,529,1391,shift(arch,55),shift(arch,64),1940,1920,4,2);
+  strip(shell,530,1390,shift(arch,63),()=>1160,1910,1850,4,5);
+  seam(arch,535,1385,39,1990);
+  seam(arch,535,1385,45,1977);
+  strip(gunmetal,572,1348,recess,()=>1200,1850,1830,3,6);
+  strip(silver,586,1334,shift(recess,8),shift(recess,17),1818);
+  strip(trim,586,1334,shift(recess,17),shift(recess,23),1815);
+  strip(shadow,604,1316,shift(recess,23),()=>1150,1810);
+  // True recessed dials. The scales are static printed artwork, their needles
+  // are lit parts with real pivots, driven by the transmission and wheel speed.
+  function dialFace(isTach) {
+    return image(512,512,c=>{
+      c.translate(256,256);
+      const disc=c.createRadialGradient(0,0,10,0,0,258);
+      disc.addColorStop(0,'#05090f');disc.addColorStop(.5,'#141920');
+      disc.addColorStop(.77,'#080c12');disc.addColorStop(.92,'#242d38');disc.addColorStop(1,'#06080d');
+      c.fillStyle=disc;c.fillRect(-256,-256,512,512);
+      c.textAlign='center';c.textBaseline='middle';
+      for(let i=0;i<84;i++) {
+        const a=rand()*pi*2;
+        c.beginPath();c.arc(0,0,132+rand()*116,a,a+rand()*.62);
+        c.strokeStyle='rgba(219,237,255,.044)';c.lineWidth=.7;c.stroke();
       }
-      const bezel=c.createLinearGradient(0,-104,0,104);
-      for(const [at,co] of [[0,'#9ea3a2'],[.28,'#454c4e'],[.53,'#19212a'],[.75,'#656867'],[1,'#303532']]) bezel.addColorStop(at,co);
-      ring(103,'#040505',11);ring(100,bezel,6);ring(96,'#000307',3);ring(93,'#466476',1.5);
-      const disc=c.createRadialGradient(0,0,3,0,0,91);
-      disc.addColorStop(0,'#101824');disc.addColorStop(.8,'#111a22');disc.addColorStop(1,'#263847');
-      c.fillStyle=disc;c.beginPath();c.arc(0,0,92,0,TAU);c.fill();
-      for(let i=0;i<=n*5;i++) {
-        const a=(130+280*i/(n*5))*pi/180,major=i%5===0;
-        const red=step===1&&i>=33;
-        c.save(); c.rotate(a);
-        c.fillStyle=red?'#ff6335':major?'#f2f5ef':'#97b6c9';
-        c.fillRect(major?75:83,-(major?1.5:.85),major?15:7,major?3:1.7);
+      for(let i=0;i<=40;i++) {
+        const a=(135+270*i/40)*pi/180, major=i%5===0,red=isTach&&i>=32;
+        c.save();c.rotate(a);
+        c.fillStyle=red?'#f14f2f':major?'#f3f4ee':'#a5b6c2';
+        c.fillRect(major?190:212,-(major?3.4:1.8),major?42:20,major?6.8:3.6);
         c.restore();
         if(major) {
-          c.font='bold 15px Arial, sans-serif'; c.fillStyle=red?'#ff6740':'#e8ecef';
-          c.fillText(String(Math.round(end*i/(n*5))),cos(a)*61,sin(a)*61);
+          c.font='600 34px Arial, sans-serif'; c.fillStyle=red?'#ff7550':'#f0f4f6';
+          c.fillText(String(i/5*(isTach?1:20)),cos(a)*151,sin(a)*151);
         }
       }
-      c.font='bold 10px Arial, sans-serif'; c.fillStyle='#a1b7c3'; c.fillText(caption,0,32);
-      c.restore();
+      c.beginPath(); c.arc(0,0,238,.75*pi,2.25*pi);
+      c.lineWidth=3;c.strokeStyle='#98bfd2';c.stroke();
+      if(isTach) {
+        c.beginPath();c.arc(0,0,239,1.95*pi,2.25*pi);c.strokeStyle='#f44a32';c.lineWidth=8;c.stroke();
+      }
+      c.font='600 20px Arial, sans-serif';c.fillStyle='#c3cbd2';c.fillText(isTach?'×1000 RPM':'MPH',0,73);
+      c.font='600 22px Arial, sans-serif';
+      c.fillText(isTach?'C':'E',-99,165);c.fillText(isTach?'H':'F',99,165);
+      for(let j=0;j<13;j++){
+        const x=(j-6)*12.3;
+        c.fillStyle=j<=(isTach?5:9)?'#adcede':'#35414c';
+        c.fillRect(x-4,184-x*x*.004,8,17);
+      }
+    });
+  }
+  const spindle = mat({color:0x25282a,roughness:.31,metalness:.18},true);
+  const red = mat({color:0xff5129,emissive:0xda2705,emissiveIntensity:.68,roughness:.36},true);
+  const glint = basic(0xffb59a);
+  function clock(x,isTach) {
+    const y=949, group=new T.Group();
+    scene.add(group);
+    group.position.copy(front(x,y,1750));
+    group.scale.setScalar(.86*1750/f);
+    group.rotation.y=isTach?.077:-.077;
+    group.rotation.x=-.045;
+    mesh(new T.CircleGeometry(103,96),mat({map:dialFace(isTach)}),group);
+    for(const [r,tube,z,m] of [[115,11,0,obsidian],[110,5.4,6,alloy],[105,3.2,8,spindle],[103,1.3,4,alloy]]) {
+      mesh(new T.TorusGeometry(r,tube,12,100),m,group).position.z=z;
     }
-    clock(225,183,8,8,1,'×1000 r/min'); clock(543,183,8,160,20,'MPH');
-    c.font='600 15px Arial, sans-serif'; c.fillStyle='#abc3d0'; c.fillText('M P H',384,183);
-    c.fillStyle='#b2d1e3'; c.fillRect(324,204,120,1);
-    c.fillStyle='#d9f4f8'; c.font='600 24px Arial, sans-serif'; c.fillText('D',384,229);
-    c.fillStyle='#708796'; c.font='13px Arial, sans-serif'; c.fillText('P   R   N',346,229); c.fillText('S',406,229);
-    c.fillStyle='#6aa3b1'; c.fillRect(377,244,14,2);
-  });
-  strip(mat({map:cluster}),576,1344,()=>812,()=>1132,1810);
-  const needleTexture=image(256,80,(c,w,h)=>{
-    const grd=c.createLinearGradient(0,0,0,80);
-    grd.addColorStop(.34,'#ff6328'); grd.addColorStop(.5,'#ffaf81'); grd.addColorStop(.56,'#fb3e13');
-    c.fillStyle=grd; c.beginPath(); c.moveTo(7,30); c.lineTo(255,38); c.lineTo(255,42); c.lineTo(7,50); c.fill();
-    c.beginPath(); c.arc(48,40,26,0,TAU); c.fillStyle='#070a0d'; c.fill();
-    c.lineWidth=3;c.strokeStyle='#393d42';c.stroke();
-    c.beginPath();c.arc(48,40,17,0,TAU);c.fillStyle='#191f27';c.fill();
-  });
-  const needleMaterial=mat({map:needleTexture,transparent:true});
-  function needle(x) {
-    const g=new T.PlaneGeometry(109,34);
-    g.translate(34.0625,0,0);
-    const hand=mesh(g,needleMaterial);
-    hand.position.copy(front(x,995,1780)); hand.scale.setScalar(1780/f);
+    const hand=new T.Group();group.add(hand); hand.position.z=8;
+    const shape=new T.Shape([new T.Vector2(-18,-4),new T.Vector2(95,-1.2),new T.Vector2(95,1.2),new T.Vector2(-18,4)]);
+    mesh(new T.ExtrudeGeometry(shape,{depth:2,bevelEnabled:false}),red,hand);
+    const line=mesh(new T.BoxGeometry(101,1.3,.2),glint,hand);line.position.set(34,.55,2.2);
+    const pivot=mesh(new T.CylinderGeometry(8,13,7,36),spindle,group);
+    pivot.rotation.x=pi/2; pivot.position.z=14;
+    mesh(new T.TorusGeometry(9,.8,8,40),alloy,group).position.z=17;
     return hand;
   }
-  const tach=needle(801), speedometer=needle(1119);
-  const digits=image(384,224,()=>{});
-  const readout=mesh(new T.PlaneGeometry(142,83),mat({map:digits,transparent:true}));
-  readout.position.copy(front(960,938,1780));readout.scale.setScalar(1780/f);
+  const tach=clock(805,true),speedometer=clock(1115,false);
+  // Arrow timing follows the relay when audio is active. The same .36 s
+  // cadence uses simulation time when the sound device is absent or muted.
+  const arrow=new T.Shape([[-15,-4],[-3,-4],[-3,-10],[14,0],[-3,10],[-3,4],[-15,4]].map(([x,y])=>new T.Vector2(x,y)));
+  const indicator=mesh(new T.ShapeGeometry(arrow),basic(0x45fa88));
+  indicator.position.z=-1610;
+  let lastSignal=0,signalStart=0;
+  const digits=image(384,396,()=>{});
   const dc=digits.image.getContext('2d');
-  dc.textAlign='center';dc.textBaseline='middle';dc.fillStyle='#f4fafc';
-  dc.font='600 196px Arial, sans-serif';
-  let lastSpeed=-1;
+  dc.textAlign='center';dc.textBaseline='middle';
+  const digitBackground=gradient(['#050b0e','#0c141c','#0d1219','#060a0f']);
+  panel(digitBackground,960,919,160,192,17,1740);
+  panel(mat({map:digits,transparent:true}),960,920,167,172,12,1710);
+  const lens=image(1024,320,(c,w,h)=>{
+    const g=c.createLinearGradient(20,0,84,270);
+    for(const [t,a] of [[0,.28],[.23,.09],[.37,.028],[.45,.058],[.46,0],[.86,0],[1,.04]]) g.addColorStop(t,'rgba(191,220,242,'+a+')');
+    c.fillStyle=g;c.fillRect(0,0,w,h);
+  });
+  panel(mat({map:lens,transparent:true,depthWrite:false}),960,920,600,231,85,1650,{bow:16,arch:11});
+  // Indicator and wiper stalks sit behind the steering column.
+  function stalk(x,side) {
+    const slope=-.23*side;
+    panel(black,x+side*75,1035,239,39,14,1605,{slope});
+    const cx=x+side*181;
+    panel(shell,cx,1009,112,62,21,1590,{slope});
+    for(let j=0;j<8;j++){
+      panel(trim,cx+side*(j*3+9),1009-.23*(j*3+9),2.2,53,1,1580,{skew:-slope*52});
+    }
+    const markings=image(132,64,(c,w,h)=>{
+      c.fillStyle='#c3c7c7';c.font='600 23px Arial, sans-serif';
+      c.textAlign='center';c.fillText(side<0?'AUTO':'INT',66,24);c.fillText(side<0?'←  →':'−  +',66,54);
+    });
+    panel(mat({map:markings,transparent:true}),cx-side*20,1012,58,33,0,1570,{slope,skew:-slope*34});
+  }
+  stalk(742,-1);stalk(1178,1);
+  let lastStatus='';
   finishSurfaces();
   const tilt=new T.Group(), wheel=new T.Group();
   scene.add(tilt); tilt.add(wheel);
-  tilt.position.set(0,-811,-1350); tilt.rotation.x=-.22;
+  tilt.position.set(0,-742,-1350); tilt.rotation.x=-.22;
   const leatherTex=image(1024,512,(c,w,h)=>{
     c.fillStyle='#25282a'; c.fillRect(0,0,w,h);
     for(let j=0;j<123000;j++) {
@@ -271,64 +424,136 @@ export function makeCockpit() {
   const plastic=mat({color:0x191e21,roughness:.5},true);
   const satin=mat({color:0x929895,roughness:.36,metalness:.18},true);
   const thread=mat({color:0x8d8b81,roughness:.8},true);
-  const radius=430, grip=45;
-  const rim=mesh(new T.TorusGeometry(radius,grip,28,160),leather,wheel);
-  rim.scale.z=1.12;
-  // Inner piping and contrast stitch on the back of the leather join.
-  mesh(new T.TorusGeometry(radius-36,3.4,8,168),plastic,wheel).position.z=30;
-  const stitchGeo=new T.CylinderGeometry(1,1,7,5);
-  const threadCount=213;
-  const stitches=new T.InstancedMesh(stitchGeo,thread,threadCount);
-  const instance=new T.Object3D();
-  for(let i=0;i<threadCount;i++){
+  const radius=436, grip=43;
+  // Molded thumb rests and a slightly flattened lower rim.
+  const rimGeometry=new T.TorusGeometry(radius,grip,30,184);
+  const rimPos=rimGeometry.attributes.position;
+  for(let i=0;i<rimPos.count;i++) {
+    const x=rimPos.getX(i),y=rimPos.getY(i),a=Math.atan2(y,Math.abs(x));
+    const rest=gauss(a,.44,.175);
+    const r=Math.hypot(x,y);
+    const inner=clamp((radius+grip-r)/(grip*2),0,1);
+    const scale=1-(rest*23*inner+Math.max(0,-y-330)*.23)/r;
+    rimPos.setXYZ(i,x*scale,y*scale,rimPos.getZ(i)*(1.13+rest*.19));
+  }
+  rimGeometry.computeVertexNormals();
+  mesh(rimGeometry,leather,wheel);
+  const gripTexture=image(512,256,(c,w,h)=>{
+    c.fillStyle='#272b2e';c.fillRect(0,0,w,h);
+    for(let i=0;i<48;i++) for(let j=0;j<24;j++) {
+      const x=(i+.5*(j%2))*w/48,y=j*h/24;
+      c.fillStyle='#545653';c.beginPath();c.arc(x,y+1,2.6,0,TAU);c.fill();
+      c.fillStyle='#101113';c.beginPath();c.arc(x,y,2.5,0,TAU);c.fill();
+    }
+  });
+  gripTexture.wrapS=gripTexture.wrapT=T.RepeatWrapping;
+  gripTexture.repeat.set(1.25,1);
+  const grips=mat({map:gripTexture,bumpMap:gripTexture,bumpScale:1,roughness:.72},true);
+  for(const a of [-.67,pi-.67]){
+    const quarter=new T.TorusGeometry(radius,grip+.55,30,58,1.34);
+    const pos=quarter.attributes.position;
+    for(let i=0;i<pos.count;i++){
+      const x=pos.getX(i),y=pos.getY(i);
+      const rest=gauss(Math.atan2(y,x)-.67,a<0?.44:-.44,.175);
+      const r=Math.hypot(x,y);
+      const scale=1-rest*23*clamp((radius+grip-r)/(grip*2),0,1)/r;
+      pos.setXYZ(i,x*scale,y*scale,pos.getZ(i)*(1.13+rest*.19));
+    }
+    quarter.computeVertexNormals();
+    mesh(quarter,grips,wheel).rotation.z=a;
+  }
+  const threadCount=235, instance=new T.Object3D();
+  const stitches=new T.InstancedMesh(new T.CylinderGeometry(1.05,1.05,7.7,5),thread,threadCount);
+  for(let i=0;i<threadCount;i++) {
     const a=i*TAU/threadCount;
-    instance.position.set((radius-33)*cos(a),(radius-33)*sin(a),35.4);
-    instance.rotation.z=a+.2; instance.updateMatrix();stitches.setMatrixAt(i,instance.matrix);
+    const rest=gauss(Math.atan2(sin(a),Math.abs(cos(a))),.44,.175);
+    const r=radius-33-20*rest-Math.max(0,-(radius-33)*sin(a)-330)*.23;
+    instance.position.set(r*cos(a),r*sin(a),36+6*rest);
+    instance.rotation.z=a+(i%2?.46:-.46);instance.updateMatrix();stitches.setMatrixAt(i,instance.matrix);
   }
   wheel.add(stitches);
-  for(const angle of [.55,pi-.55,pi+.55,TAU-.55]) {
-    const join=mesh(new T.TorusGeometry(grip+.35,1.5,8,36),plastic,wheel);
-    join.position.set(radius*cos(angle),radius*sin(angle),0);
-    join.rotation.z=angle;join.rotateX(pi/2);join.scale.y=1.12;
+  for(const a of [.67,pi-.67,pi+.67,TAU-.67]) {
+    const join=mesh(new T.TorusGeometry(grip+.45,1.6,8,36),plastic,wheel);
+    join.position.set(radius*cos(a),radius*sin(a),0);
+    join.rotation.z=a;join.rotateX(pi/2);join.scale.y=1.14;
   }
-  function pad(points, depth, z, m) {
+  function pad(points,depth,z,m,bevel=4) {
     const shape=new T.Shape(points.map(([x,y])=>new T.Vector2(x,y)));
-    const object=mesh(new T.ExtrudeGeometry(shape,{depth,bevelThickness:4,bevelSize:5,bevelSegments:3}),m,wheel);
+    const object=mesh(new T.ExtrudeGeometry(shape,{depth,bevelThickness:bevel,bevelSize:bevel,bevelSegments:4}),m,wheel);
     object.position.z=z;
     return object;
   }
   for(const side of [-1,1]) {
     const flip=arr=>arr.map(([x,y])=>[x*side,y]);
-    pad(flip([[90,-112],[407,-32],[415,100],[386,126],[106,76]]),45,-25,plastic);
-    pad(flip([[106,-88],[373,-22],[380,87],[356,97],[105,59]]),9,23,satin);
-    pad(flip([[110,-66],[364,-14],[370,74],[352,86],[110,48]]),6,36,plastic);
-    for(let k=0;k<3;k++) {
-      const button=mesh(new T.BoxGeometry(50,34,9),plastic,wheel);
-      button.position.set(side*(194+k*59),22+k*8,48);button.rotation.z=.13*side;
-      const dash=mesh(new T.BoxGeometry(15,2,1),satin,wheel);
-      dash.position.copy(button.position);dash.position.z+=5;dash.rotation.z=.13*side;
-    }
-  }
-  const hub=mesh(new T.SphereGeometry(175,48,24),plastic,wheel);
-  hub.scale.set(1.04,.91,.46);hub.position.z=42;
-  const fill=new T.HemisphereLight(0xd9e7f5,0xb3a695,1.5);
-  const sun=new T.DirectionalLight(0xffebce,2.0);
-  sun.position.set(2,4,-3);
-  const bounce=new T.DirectionalLight(0xc1d8ff,.86);
-  bounce.position.set(-3,1,.3);
-  scene.add(fill,sun,bounce);
-  return {
-    render(renderer,mph,steer,t) {
-      const speed=Math.max(0,mph);
-      const value=Math.round(speed);
-      if(value!==lastSpeed) {
-        dc.clearRect(0,0,384,224); dc.fillText(String(value),192,128,368);
-        digits.needsUpdate=true; lastSpeed=value;
+    pad(flip([[85,-92],[381,9],[414,97],[382,198],[353,205],[101,108]]),53,-31,plastic,8);
+    pad(flip([[103,-66],[354,40],[371,101],[355,168],[319,173],[101,90]]),10,23,satin);
+    pad(flip([[115,-40],[349,50],[356,94],[343,151],[317,155],[108,78]]),7,36,obsidian);
+    const controls=new T.Group(); wheel.add(controls);
+    controls.position.set(side*250,93,50); controls.rotation.z=side*.36;
+    const keyImage=image(576,224,c=>{
+      c.textAlign='center'; c.textBaseline='middle';
+      const symbols=side<0?['−','MODE','+','‹','▶Ⅱ','›']:['RES','+','SET','◀','OK','▶'];
+      for(let i=0;i<6;i++) {
+        const x=192*(i%3),y=112*Math.floor(i/3);
+        const g=c.createLinearGradient(0,y,0,y+112);
+        g.addColorStop(0,'#65686c');g.addColorStop(.14,'#353a3e');g.addColorStop(.76,'#202428');g.addColorStop(1,'#141516');
+        c.fillStyle=g;c.beginPath();c.roundRect(x+3,y+3,186,106,18);c.fill();
+        c.fillStyle='#f2f3ed'; c.font='600 '+(symbols[i].length===1?56:37)+'px Arial, sans-serif';
+        c.fillText(symbols[i],x+95,y+58);
       }
-      speedometer.rotation.z=-(130+280*Math.min(1,speed/160))*pi/180;
-      const rpm=Math.max(.79,Math.min(7.9,speed/(speed>64?31:speed>44?24:speed>28?18:speed>14?12:7)+.35));
-      tach.rotation.z=-(130+280*rpm/8)*pi/180;
-      wheel.rotation.z=-steer*.82;
+    });
+    const keys=mesh(new T.PlaneGeometry(191,75),mat({map:keyImage,transparent:true}),controls);
+    keys.rotation.x=-.055;
+  }
+  pad([[-67,-100],[-37,-397],[37,-397],[67,-100]],28,-18,plastic);
+  pad([[-55,-127],[-24,-371],[24,-371],[55,-127]],8,12,satin);
+  pad([[-36,-119],[-14,-339],[14,-339],[36,-119]],8,24,obsidian);
+  const hub=mesh(new T.SphereGeometry(171,56,32),plastic,wheel);
+  hub.scale.set(1.09,.86,.45);hub.position.z=44;
+  const cap=mesh(new T.SphereGeometry(150,52,28),leather,wheel);
+  cap.scale.set(1.09,.87,.43); cap.position.z=70;
+  const fill=new T.HemisphereLight(0xc7def6,0xa89782,1.28);
+  const sun=new T.DirectionalLight(0xffecca,2.78);sun.position.set(3,5,-2);
+  const bounce=new T.DirectionalLight(0xb7d2fb,1.08);bounce.position.set(-4,2,.55);
+  const sheen=new T.DirectionalLight(0xfff4ec,.57);sheen.position.set(.8,4,3);
+  scene.add(fill,sun,bounce,sheen);
+
+  return {
+    render(renderer,mph=0,steer=0,t=0,u={}) {
+      const speed=Math.max(0,mph),value=Math.round(speed);
+      const gear=u.gear??Math.min(6,1+Math.floor(speed/13));
+      const status=value+'-'+gear+'-'+Boolean(u.cruise);
+      if(status!==lastStatus) {
+        dc.clearRect(0,0,384,396);
+        dc.font='600 190px Arial, sans-serif';dc.fillStyle='#f4fafc';
+        dc.fillText(String(value),192,127,353);
+        dc.font='600 33px Arial, sans-serif';dc.fillStyle='#b1c6d0';dc.fillText('M P H',192,239);
+        dc.fillStyle='#647b89';dc.fillRect(55,278,274,2);
+        dc.fillStyle='#eef4f6';dc.font='600 48px Arial, sans-serif';dc.fillText('D'+gear,u.cruise?98:192,329);
+        if(u.cruise) {
+          dc.font='600 32px Arial, sans-serif';dc.fillStyle='#6ce7ae';dc.fillText('CRUISE',251,329);
+        }
+        digits.needsUpdate=true;lastStatus=status;
+      }
+      const rpm=u.rpm??Math.max(780,speed*95/Math.max(gear*.65,1));
+      speedometer.rotation.z=-(135+270*clamp(speed/160,0,1))*pi/180;
+      tach.rotation.z=-(135+270*clamp(rpm/8000,0,1))*pi/180;
+      wheel.rotation.z=-(u.wheelAngle??steer*.82);
+      const signal=u.signal===-1||u.signal===1?u.signal:0;
+      if(signal!==lastSignal||t<signalStart) {lastSignal=signal;signalStart=t;}
+      indicator.visible=signal!==0&&(u.signalLit??(Math.floor((t-signalStart)/.36)%2===0));
+      if(indicator.visible) {
+        indicator.position.set(signal*67*1610/f,(540-837)*1610/f,-1610);
+        indicator.scale.set(signal*1610/f,1610/f,1);
+      }
+      // The interior view moves independently of the sprung road camera. Keep the
+      // displacement small so the instrument panel stays legible under braking.
+      const travel=Math.min(speed/48,1), phase=(u.s??t*speed*.44704);
+      camera.position.set(
+        clamp(-(u.ay??0)*1.55,-15,15)+travel*.24*sin(phase*2.53),
+        (u.pitch??0)*57+travel*(.6*sin(phase*.97)+.36*sin(phase*3.33)),
+        clamp((u.ax??0)*3.5,-28,25));
+      camera.rotation.z=-.071*(u.roll??0);
       const auto=renderer.autoClear;
       try {
         renderer.autoClear=false;
@@ -338,7 +563,7 @@ export function makeCockpit() {
     },
     dispose() {
       scene.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.isInstancedMesh)o.dispose();});
-      materials.forEach(m=>m.dispose()); maps.forEach(m=>m.dispose());
+      materials.forEach(m=>m.dispose());maps.forEach(m=>m.dispose());
     }
   };
 }

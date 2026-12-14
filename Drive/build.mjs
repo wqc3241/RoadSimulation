@@ -6,7 +6,7 @@ import { Script } from 'node:vm';
 process.chdir(dirname(fileURLToPath(import.meta.url)));
 const txt=path=>read(path,'utf8');
 const assets={};
-for(const key of ['sky','asphalt','canopy'])
+for(const key of ['sky','asphalt','canopy','facades','sprays','materials'])
   assets[key]='data:image/webp;base64,'+read('assets/'+key+'.webp').toString('base64');
 let js='(()=>{"use strict";globalThis.ROAD_ASSETS='+JSON.stringify(assets)+';\n';
 const three=txt('vendor/three.module.min.js').replace(/export\s*\{([^}]+)\};?\s*$/,(_,exports)=>{
@@ -14,7 +14,7 @@ const three=txt('vendor/three.module.min.js').replace(/export\s*\{([^}]+)\};?\s*
   return 'return {'+keys.join(',')+'};';
 });
 js+='/* '+txt('vendor/LICENSE.three')+' */\nconst T=(()=>{'+three+'})();\n';
-for (const id of ['routes','study','storage','buildings','traffic','signs','plant','road','world','cockpit','main']){
+for (const id of ['routes','study','storage','buildings','traffic','signs','plant','road','sidewalk','world','cockpit','dynamics','controls','audio','main']){
   const names=[];
   const mod=txt('src/'+id+'.js')
     .replace(/^import .*?;[ \t]*$/gm,'')

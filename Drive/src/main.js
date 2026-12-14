@@ -1,4 +1,7 @@
 import * as T from 'three';
+import { Vehicle } from './dynamics.js';
+import { createAudio } from './audio.js';
+import { setupControls,InputTimeline } from './controls.js';
 import { routes } from './routes.js';
 import { Study,plan } from './study.js';
 import { loadAssets,makeWorld } from './world.js';
@@ -7,7 +10,7 @@ import { initStore,saveSession,listSessions,deleteLocal,download } from './stora
 
 const $=id=>document.getElementById(id);
 const canvas=$('drive'),modal=$('modal'),MS=.44704;
-const keys=new Set();
+const keys=new Set(),timeline=new InputTimeline();
 let renderer,world,cabin,assets,storage,route=routes[0],selected=0,previewS=805;
 let state='home',vehicle,study,session,lastSnapshot,sessionStart,frameStart,lastSample;
 let tickHandle,noticeHandle,savedCount=0,freeRun=false,totalFrames=0,slowFrames=0;
@@ -15,12 +18,12 @@ let timing=[],viewKey='',lastFrame=0;
 const num=x=>Math.round(x*1000)/1000;
 const now=()=>performance.now();
 const touch=matchMedia('(pointer:coarse)').matches;
-const isPressed=(a,b)=>keys.has(a)||keys.has(b);
-const brake=()=>isPressed('ArrowDown','KeyS'),gas=()=>isPressed('ArrowUp','KeyW');
-const space=()=>keys.has('Space');
+let controls,command,traffic,mirrorTarget,sideTarget,practice=false,muted=false,touchDriving=false,collision=0;
+let prevLeft=false,prevRight=false,signalTurn=false,signalSince=0;
+const audio=createAudio();
 const modeNames={mixed:'混合对照',change:'电子牌变速',led:'电子数字牌',static:'普通静态牌'};
 const roadName=id=>routes.find(r=>r.id===id)?.name||'';
-const traceHeader='time_ms,station_m,speed_mph,steer,brake,throttle,x_m,z_m,offset_m,space,frame_ms,width_px,height_px,cruise\r\n';
+const traceHeader='time_ms,station_m,speed_mph,steer,brake,throttle,x_m,z_m,offset_m,space,frame_ms,width_px,height_px,cruise,wheel_rad,heading_rad,yaw_rate,ax_mps2,ay_mps2,rpm,gear,input_device,lead_gap_m,collision,signal\r\n';
 
 function idV4(){
   const b=crypto.getRandomValues(new Uint8Array(16));
@@ -43,7 +46,8 @@ function view(next){
   $('playHUD').hidden=!['drive','free'].includes(next);
   $('free').hidden=next!=='free';$('pause').hidden=next==='free';
   $('touch').hidden=next!=='drive'||!touch;
-  $('progress').hidden=next!=='drive';
+  $('progress').hidden=next!=='drive'||practice;
+  $('training').hidden=next!=='drive'||!practice;
   $('count').hidden=next!=='countdown';
 }
 function size(width){
@@ -58,10 +62,11 @@ function build(signs){
   world=makeWorld(route,signs,assets);
   viewKey=key;
 }
-function draw(s,t,mph,x=0,theta=0,steer=0,pedal=0){
-  world.position(s,t,mph*MS,x,theta,pedal);
+function draw(s,t,mph,body=null,recover=false){
+  traffic=world.position(s,t,mph*MS,body?.x||0,body?.theta||0,body,recover);
+  world.mirror(renderer,mirrorTarget,sideTarget,t,!freeRun);
   renderer.render(world.scene,world.camera);
-  cabin.render(renderer,mph,steer,t);
+  cabin.render(renderer,mph,body?.steer||0,t,body||undefined);
 }
 function preview(){
   draw(previewS,previewS/(route.speed*MS),route.speed);
@@ -69,7 +74,7 @@ function preview(){
 }
 function home(change=false){
   cancelAnimationFrame(tickHandle);
-  keys.clear();freeRun=false;panel(null);view('home');
+  audio.stop();keys.clear();freeRun=false;panel(null);view('home');
   if(change)previewS=selected?478:805;
   route=routes[selected];
   $('locale').textContent=selected?'02   /   LANSING, MI':'01   /   EAST LANSING, MI';
@@ -84,17 +89,33 @@ function nextRoute(){
   if(state!=='home')return;
   selected=1-selected;home(true);
 }
-function capture(){
+async function capture(){
+  if(freeRun)toggleFree();
   const width=canvas.width;
+  const file=route.id+'-'+Math.round(previewS)+'m-4K.png';
+  let handle;
+  if(window.showSaveFilePicker){
+    try{
+      handle=await window.showSaveFilePicker({suggestedName:file,
+        types:[{description:'4K PNG',accept:{'image/png':['.png']}}]});
+    }catch(error){if(error.name==='AbortError')return;}
+  }
   try{
     size(3840);preview();
-    const file=route.id+'-'+Math.round(previewS)+'m-4K.png';
-    canvas.toBlob(blob=>{
-      if(!blob)return toast('保存失败，请检查图形内存。');
+    const image=new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    size(width);preview();
+    const blob=await image;
+    if(!blob)return toast('保存失败，请检查图形内存。');
+    if(handle){
+      const writer=await handle.createWritable();
+      await writer.write(blob);await writer.close();
+      toast('已保存 '+handle.name);
+    }else{
       const a=document.createElement('a');a.download=file;a.href=URL.createObjectURL(blob);
       a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-    },'image/png');
-  }finally{size(width);preview();}
+    }
+  }catch(err){console.error(err);toast('无法保存，请检查目标文件夹及可用空间。');}
+  finally{if(canvas.width!==width){size(width);preview();}}
 }
 function freeLoop(){
   if(!freeRun||state!=='free')return;
@@ -113,36 +134,66 @@ function toggleFree(){
 function startBrief(e){
   e.preventDefault();
   if(state!=='home'||!storage)return;
-  const cruise=$('control').value==='cruise';
-  $('instruction').textContent=$('mode').value==='change'
-    ?'同一块电子牌会先显示旧数字。等数字变化，读清新限速后立即按一下空格并松开。'
-    :'每次读清右侧新出现的限速数字，立即按一下空格并松开。不要提前按，也不用等到经过标志。';
-  $('brief').textContent=route.name+' · '+modeNames[$('mode').value]+' · 起始车速 '+route.speed+' mph。'+
-    (cruise?'车辆跟随道路行驶，松开加速或制动后恢复巡航。':'车辆跟随道路行驶，请自行加速或制动，按限速调整车速。');
-  $('disclosure').textContent='使用化名编号，记录按键时间、车速、方向、踏板和位置。'+
-    (storage.collect?'开始后，数据保存在浏览器并提交给本实验的研究端。':'记录只保存在此浏览器，可在结束后导出。')+
-    (storage.local?'':'当前无法长期保存，请在关闭前导出。')+' 暂停或离开窗口会使进行中的试次失效。';
+  practice=e.currentTarget===$('practice');
+  const d=$('control').value;
+  $('taskKind').textContent=practice?'PRACTICE DRIVE':'DRIVING TASK';
+  $('taskTitle').textContent=practice?'熟悉车辆和道路':'限速标志反应实验';
+  $('instruction').textContent=practice
+    ?'起步后试试松油滑行、轻点制动、打方向后回正。换道时注意后视镜，向反方向轻打回正车身。按 P 可退出练习。'
+    :($('mode').value==='change'
+      ?'等右侧电子牌的数字改变，读清新限速后立即按一下确认键并松开。'
+      :'每次读清右侧新出现的限速数字，立即按一下确认键并松开。请勿提前按或等到经过标志。');
+  const initial=d==='manual'?'从静止起步，D 挡松刹会缓慢前行。':'起始 '+route.speed+' mph。';
+  const control=d==='cruise'?'辅助巡航自动转向并维持目标车速，松开操控后接管。':'请自行转向，按照限速加速或制动。入弯前减速，键盘转向请用短按。';
+  const device=['方向键或 WASD 驾驶，空格确认。','左摇杆转向，右扳机加速，左扳机制动，A 键确认。','','使用校准过的方向盘、踏板和确认键。'][controls.device()];
+  $('brief').textContent=route.name+' · '+(practice?'练习':modeNames[$('mode').value])+' · '+initial+control+device;
+  $('disclosure').textContent=practice?'练习采用独立的标志位置。不会保存或上传本次数据。':
+    '使用化名编号，记录时间、位置、驾驶输入、车身运动与前车间距。'+
+    (storage.collect?'数据保存在浏览器并提交给本实验的研究端。':'只保存在此浏览器，可在结束后导出。')+
+    (storage.local?'':'当前无法长期保存，请在关闭前导出。')+' 暂停、碰撞或离开窗口会使进行中的试次失效。';
   panel('intro');
 }
 function prepare(){
-  const subject=$('participant').value.trim(),mode=$('mode').value;
+  const subject=$('participant').value.trim(),mode=$('mode').value,drive=$('control').value;
+  keys.clear();touchDriving=false;
+  try{command=controls.read();}catch(err){panel(null);toast(err.message);return;}
   study=new Study(route,mode,subject);
-  vehicle={s:0,v:route.speed*MS,x:0,steer:0,theta:0,sim:0,cruise:$('control').value==='cruise'};
+  if(practice){
+    const offset=selected?95:73;
+    for(const sign of study.signs){
+      sign.s+=offset;sign.onset+=offset;sign.practice=true;
+      if(sign.prior!=null)sign.prior+=offset;
+    }
+    study.signs=study.signs.filter(sign=>sign.s<route.length-22);
+  }
+  vehicle=new Vehicle(route,{cruise:drive==='cruise',rolling:drive!=='manual'});
+  vehicle.signal=0;collision=0;prevLeft=prevRight=signalTurn=false;
   timing=[];totalFrames=0;slowFrames=0;savedCount=0;
   lastSample=-Infinity;lastFrame=0;
   session={id:idV4(),subject,mode,route:route.id,createdAt:new Date().toISOString()};
+  $('count').textContent='3';
   lastSnapshot=null;
   try{
     size(+$('resolution').value);build(study.signs);
     // Warm all sign materials before measuring the first presentation.
     world.position(0,0,0);
+    world.scene.traverse(o=>{
+      if(o.material?.map?.userData.studyPanel)renderer.initTexture(o.material.map);
+    });
     renderer.compile(world.scene,world.camera);
-    draw(0,0,route.speed);
+    draw(0,0,vehicle.v/MS,vehicle);
   }catch(err){panel(null);home();toast('图形初始化失败，请选用较低分辨率。');console.error(err);return;}
   countdown(true);
 }
 function countdown(fresh){
-  panel(null);view('countdown');keys.clear();
+  keys.clear();
+  try{command=controls.read(touchDriving);}catch(err){$('pauseSave').textContent=err.message;return;}
+  if(vehicle.crashed){
+    vehicle.resetLane();vehicle.signal=0;collision=0;
+    draw(vehicle.s,vehicle.sim,0,vehicle,true);
+  }
+  audio.start();
+  panel(null);view('countdown');
   let until=now()+(fresh?3000:1800);
   function step(){
     if(state!=='countdown')return;
@@ -152,52 +203,59 @@ function countdown(fresh){
       tickHandle=requestAnimationFrame(step);return;
     }
     if(fresh||sessionStart===undefined)sessionStart=now();
-    frameStart=now();view('drive');frame();
+    timeline.samples.length=0;frameStart=now();view('drive');frame();
   }
   if(fresh)sessionStart=undefined;
   step();
 }
-function advance(dt){
-  const u=vehicle,left=isPressed('KeyA','ArrowLeft'),right=isPressed('KeyD','ArrowRight');
-  const target=Number(right)-Number(left);
-  u.steer+=(target-u.steer)*(1-Math.exp(-dt*7.3));
-  const v0=u.v;
-  const drag=.12+.00047*u.v*u.v;
-  const a=brake()?-6.9:gas()?3.4-drag:u.cruise?T.MathUtils.clamp((route.speed*MS-u.v)*1.4,-1.5,2.25):-drag;
-  u.v=T.MathUtils.clamp(u.v+a*dt,0,(selected?78:42)*MS);
-  // Lane-keeping assist constrains lateral travel to keep distractor cars separate.
-  const desired=target?u.steer*1.92:0;
-  u.x=T.MathUtils.clamp(u.x+desired*dt,-.93,.93);
-  u.theta+=((target?u.steer*.041:0)-u.theta)*(1-Math.exp(-7*dt));
-  u.s+=.5*(v0+u.v)*dt*Math.cos(u.theta);u.sim+=dt;
-}
 function sample(time,force=false){
-  if(!force && time-lastSample<49.9)return;
-  if(timing.length>=45000)return;
+  if(practice||timing.length>=45000||(!force&&time-lastSample<49.9))return;
   const u=vehicle,p=world.at(u.s,world.lane+u.x);
-  timing.push([time,u.s,u.v/MS,u.steer,+brake(),+gas(),p.x,p.z,u.x,+space(),lastFrame,
-    canvas.width,canvas.height,+u.cruise].map(num).join(',')+'\r\n');
+  const gap=traffic?.leadGap;
+  timing.push([time,u.s,u.v/MS,u.steer,command.brake,command.gas,p.x,p.z,u.x,+command.space,lastFrame,
+    canvas.width,canvas.height,+u.cruise,u.wheelAngle,u.theta,u.yawRate,u.ax,u.ay,u.rpm,u.gear,
+    command.device,Number.isFinite(gap)?gap:null,collision,u.signal].map(v=>v===null?'':num(v)).join(',')+'\r\n');
   lastSample=time;
 }
 function response(time){
-  study.update(vehicle.s,time,vehicle.v/MS,brake(),space());
+  study.update(vehicle.s,time,vehicle.v/MS,command.brake>=.08,command.space);
+}
+function poll(){
+  try{command=controls.read(touchDriving);}catch(err){pause(err.message);return false;}
+  const u=vehicle;
+  const side=command.signalLeft&&!prevLeft?-1:command.signalRight&&!prevRight?1:0;
+  if(side){
+    u.signal=side===u.signal?0:side;signalSince=u.sim;signalTurn=false;
+  }
+  if(u.signal*u.wheelAngle>.24)signalTurn=true;
+  if(u.signal&&(u.sim-signalSince>8||signalTurn&&u.signal*u.wheelAngle<.025))u.signal=0;
+  prevLeft=command.signalLeft;prevRight=command.signalRight;
+  return true;
 }
 function frame(){
   if(state!=='drive')return;
-  const n=now();
+  const n=now(),u=vehicle;
   lastFrame=n-frameStart;frameStart=n;
   if(lastFrame>500){pause('画面停顿超过 500 毫秒。');return;}
   totalFrames++;if(lastFrame>50)slowFrames++;
-  for(let dt=lastFrame*.001;dt>.000001;dt-=.016)advance(Math.min(.016,dt));
-  const u=vehicle;
-  world.position(u.s,u.sim,u.v,u.x,u.theta,+brake());
+  const previous=command;
+  if(!poll())return;
+  const dt=lastFrame*.001;
+  timeline.advance(u,n-lastFrame,n,command);
+  traffic=world.position(u.s,u.sim,u.v,u.x,u.theta,u);
+  if(traffic.collision&&!u.crashed)u.crashed='与其他车辆碰撞';
+  collision=u.crashed?(traffic.collision?2:1):0;
+  audio.update(u,dt,traffic);
+  world.mirror(renderer,mirrorTarget,sideTarget,u.sim);
   const time=now()-sessionStart;
   response(time);
-  renderer.render(world.scene,world.camera);cabin.render(renderer,u.v/MS,u.steer,u.sim);
-  sample(time);
+  renderer.render(world.scene,world.camera);
+  cabin.render(renderer,u.v/MS,u.steer,u.sim,u);
+  sample(time,previous.space!==command.space||(previous.brake>=.08)!==(command.brake>=.08));
   $('progress').style.transform='scaleX('+Math.min(1,u.s/route.length)+')';
+  if(collision){pause(u.crashed+'。');return;}
   if(u.s>=route.length){finish(true);return;}
-  if(!study.active && study.rows.length>savedCount)checkpoint('partial');
+  if(!practice&&!study.active && study.rows.length>savedCount)checkpoint('partial');
   if(u.sim>1200){finish(false);return;}
   tickHandle=requestAnimationFrame(frame);
 }
@@ -217,17 +275,24 @@ async function checkpoint(status,element){
 function pause(reason=''){
   if(state==='free'){if(freeRun)toggleFree();return;}
   if(!['drive','countdown'].includes(state))return;
-  const active=study.active;
+  const active=study.active;audio.stop();
   cancelAnimationFrame(tickHandle);keys.clear();
   if(state==='drive'){
     const t=now()-sessionStart;study.pause(t);sample(t,true);
   }
   view('paused');panel('pausePanel');
-  $('pauseText').textContent=reason+(active?'本次标志反应已标为无效。':'')+' 已经过 '+Math.min(6,study.rows.length)+' / 6 块标志。';
-  checkpoint('partial','pauseSave');
+  $('pauseText').textContent=reason+(active&&!practice?'本次标志反应已标为无效。':'')+
+    (vehicle.crashed?'恢复时将在当前里程的右车道停稳。':'')+
+    (practice?' 练习进度 '+Math.round(100*vehicle.s/route.length)+'%':' 已经过 '+Math.min(6,study.rows.length)+' / 6 块标志。');
+  $('pauseSave').textContent=practice?'练习数据不会保存。':'';
+  $('quit').textContent=practice?'退出练习':'结束并保存';
+  $('resume').textContent=vehicle.crashed?'复位并继续':'继续驾驶';
+  if(!practice)checkpoint('partial','pauseSave');
 }
 const ms=v=>v==null?'—':Math.round(v)+' ms';
 function finish(complete){
+  audio.stop();
+  if(practice){home();toast(complete?'练习完成，未保存数据。':'已退出练习，未保存数据。');return;}
   cancelAnimationFrame(tickHandle);
   const time=sessionStart===undefined?0:now()-sessionStart;
   study.finish(time);
@@ -246,14 +311,26 @@ function finish(complete){
     (totalFrames&&slowFrames/totalFrames>.03?' 帧间隔超过 50 ms 的比例为 '+(slowFrames/totalFrames*100).toFixed(1)+'%，下次建议降低分辨率。':'');
   checkpoint(complete?'complete':'partial','saveResult');
 }
-function input(code,down){
+function input(code,down,fromTouch=false){
   if(state!=='drive'||keys.has(code)===down)return;
+  timeline.push(now(),command);
+  touchDriving=fromTouch;
   down?keys.add(code):keys.delete(code);
+  if(!poll())return;
   const time=now()-sessionStart;response(time);sample(time,true);
 }
-const accepted=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyS','KeyA','KeyD','Space'];
+const accepted=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyS','KeyA','KeyD','Space','KeyQ','KeyE','KeyB','ShiftLeft','ShiftRight'];
 window.addEventListener('keydown',e=>{
+  if(state==='countdown'&&accepted.includes(e.code)){
+    e.preventDefault();
+    if(e.code!=='Space')keys.add(e.code);
+    return;
+  }
   if(e.repeat){if(state==='drive'&&accepted.includes(e.code))e.preventDefault();return;}
+  if(state==='drive'&&e.code==='KeyM'){
+    muted=!muted;audio.muted(muted);toast(muted?'已静音':'车内声音已开启');return;
+  }
+  if(state==='drive'&&e.code==='KeyF'){$('screen').click();return;}
   if(e.code==='KeyP'||e.code==='Escape'){
     if(state==='drive'){e.preventDefault();pause();}
     else if(e.code==='KeyP'&&state==='paused')countdown(false);
@@ -263,11 +340,11 @@ window.addEventListener('keydown',e=>{
   if(state==='free'&&e.code==='Space'){e.preventDefault();toggleFree();return;}
   if(state==='drive'&&accepted.includes(e.code)){e.preventDefault();input(e.code,true);}
 });
-window.addEventListener('keyup',e=>{if(accepted.includes(e.code))input(e.code,false);});
-for(const [id,key] of [['respond','Space'],['slow','ArrowDown'],['gas','ArrowUp']]){
+window.addEventListener('keyup',e=>{if(state==='countdown')keys.delete(e.code);else if(accepted.includes(e.code))input(e.code,false);});
+for(const [id,key] of [['left','ArrowLeft'],['right','ArrowRight'],['respond','Space'],['slow','ArrowDown'],['gas','ArrowUp']]){
   const b=$(id);
-  b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);input(key,true);};
-  b.onlostpointercapture=b.onpointercancel=b.onpointerup=()=>input(key,false);
+  b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);input(key,true,true);};
+  b.onlostpointercapture=b.onpointercancel=b.onpointerup=()=>input(key,false,true);
 }
 window.addEventListener('blur',()=>pause('窗口已失去焦点。'));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause('页面已切到后台。');});
@@ -315,9 +392,14 @@ async function main(){
   const db=initStore();
   renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance',alpha:false});
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
-  assets=await loadAssets();cabin=makeCockpit();storage=await db;
+  assets=await loadAssets();
+  mirrorTarget=new T.WebGLRenderTarget(700,200,{depthBuffer:true});
+  sideTarget=new T.WebGLRenderTarget(360,180,{depthBuffer:true});
+  cabin=makeCockpit(mirrorTarget.texture,sideTarget.texture);
+  controls=setupControls($,panel,keys);storage=await db;
   $('storage').textContent=storage.collect?'研究端收集 · 浏览器保留副本':storage.local?'本机自动保存 · 可导出 CSV':'临时记录 · 结束后请导出';
-  $('start').disabled=false;
+  $('start').disabled=$('practice').disabled=false;
+  $('practice').onclick=startBrief;
   $('loading').hidden=true;
   $('prev').onclick=$('next').onclick=nextRoute;
   $('capture').onclick=$('shot').onclick=capture;

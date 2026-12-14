@@ -4,6 +4,14 @@
 
 The WebGL 2 simulator in **Drive** reimplements the original driving experiment with fixed sign stations, paired digital and static speed limits, a separate in-place digital change task, and local or researcher-hosted data collection. The original Unity project is preserved alongside it.
 
+Version 2.1 defaults to driver-controlled steering and pedals, a stationary start and an automatic transmission. It includes unrecorded practice, a rolling takeover option, assisted cruise, two live mirrors, lane changes, reactive traffic, surface and vehicle sound, controller enrollment and a 25-column motion log. See the [driver guide](Drive/README.md) for calibration, experimental conditions and limitations.
+
+| Grand River Ave · 990 m | US-127 · 840 m |
+| --- | --- |
+| ![Urban static sign](Drive/previews/Grand-River.jpg) | ![Freeway electronic sign](Drive/previews/US-127.jpg) |
+
+Both views were captured directly from the simulator in Chrome. They show different routes and distances. The mixed study presents both sign types on each route.
+
 Use Node.js 22 or later. No package install is needed.
 
 ```sh

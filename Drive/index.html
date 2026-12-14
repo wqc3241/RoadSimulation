@@ -22,6 +22,7 @@
     <header>
       <div class="brand"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M5 34 14 6h4l-4 28Zm21 0L22 6h4l9 28Z" fill="currentColor"/><path d="M20 27v7m0-18v5m0-14v4" stroke="currentColor" stroke-width="2"/></svg>Road Simulation</div>
       <div class="actions">
+        <button id="controller">驾驶设备</button>
         <button id="records"><svg><use href="#timer"/></svg>本机记录</button>
         <button id="screen" title="全屏" aria-label="全屏"><svg><use href="#full"/></svg></button>
       </div>
@@ -37,14 +38,15 @@
           <div id="descriptor">东向 · MSU 校园与商业街 · 1.79 km</div>
         </div>
         <div class="actions">
-          <button id="explore">自由预览</button>
+          <button id="practice" disabled>练习驾驶</button>
+          <button id="explore">路线预览</button>
           <button id="capture" title="保存当前场景的 4K 图片"><svg><use href="#camera"/></svg>4K</button>
         </div>
       </div>
       <form id="config">
         <label>参与者编号<input id="participant" required value="P001" maxlength="24" pattern="[A-Za-z0-9_\-]{1,24}" title="1 至 24 位字母、数字、下划线或短横线" autocomplete="off" spellcheck="false"></label>
         <label>标志类型<select id="mode"><option value="mixed">混合对照</option><option value="led">电子数字牌</option><option value="change">电子牌变速</option><option value="static">普通静态牌</option></select></label>
-        <label>驾驶方式<select id="control"><option value="cruise">定速巡航</option><option value="manual">手动控速</option></select></label>
+        <label>驾驶方式<select id="control"><option value="manual">自主驾驶</option><option value="rolling">行进中接管</option><option value="cruise">辅助巡航</option></select></label>
         <label>渲染分辨率<select id="resolution"><option value="3840">4K · 2160p</option><option value="2560">QHD · 1440p</option><option value="1920">FHD · 1080p</option><option value="1280">HD · 720p</option></select></label>
         <button id="start" class="primary" disabled>开始实验<svg><use href="#arr"/></svg></button>
       </form>
@@ -53,23 +55,36 @@
   </div>
   <div id="playHUD" hidden>
     <div id="progress"></div>
+    <span id="training" hidden>练习驾驶　·　不保存数据</span>
     <button id="pause" title="暂停 (P)" aria-label="暂停"><svg viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="4"/></svg></button>
     <div id="free" hidden>
       <button id="backHome">退出预览</button><button id="freeToggle">行驶</button>
       <input type="range" id="seek" min="0" max="1800" step="1" aria-label="预览位置">
       <span id="at"></span><button id="shot">保存 4K</button>
     </div>
-    <div id="touch" hidden><button id="slow">制动</button><button id="respond">看清数字</button><button id="gas">加速</button></div>
+    <div id="touch" hidden><button id="left">←</button><button id="right">→</button><button id="slow">制动</button><button id="respond">看清数字</button><button id="gas">加速</button></div>
   </div>
   <div id="count" hidden></div>
   <div id="notice" role="status" hidden></div>
 </main>
 <dialog id="modal">
+  <div id="devices" hidden>
+    <small>DRIVER INPUT</small><h2>驾驶设备</h2>
+    <div class="deviceOptions">
+      <label>输入方式<select id="deviceType"><option value="0">键盘或触屏</option><option value="1">标准手柄</option><option value="3">方向盘与踏板</option></select></label>
+      <label id="padRow" hidden>Chrome 检测到的设备<select id="padIndex"></select></label>
+    </div>
+    <p id="deviceHelp"></p>
+    <div id="calibrate" hidden><button id="sampleAxis">记录</button> <button id="resetWheel">重新校准</button></div>
+    <p id="deviceError"></p><p id="liveInput" role="status"></p>
+    <p class="hint">方向盘需能通过浏览器读取转向和两只踏板。校准结果仅用于当前页面，按键可自行指定。模拟方向盘总行程 900°。</p>
+    <div class="buttons"><button id="closeDevice">取消</button><button id="applyDevice" class="primary">应用</button></div>
+  </div>
   <div id="intro" hidden>
-    <small>DRIVING TASK</small><h2>限速标志反应实验</h2>
+    <small id="taskKind">DRIVING TASK</small><h2 id="taskTitle">限速标志反应实验</h2>
     <p id="brief"></p>
     <p id="instruction">每次读清右侧新出现的限速数字，立即按一下空格并松开。不要提前按，也不用等到经过标志。</p>
-    <div class="keys"><kbd>空格</kbd> 确认看清　<kbd>↓</kbd> 制动　<kbd>↑</kbd> 加速　<kbd>←</kbd><kbd>→</kbd> 微调方向　<kbd>P</kbd> 暂停</div>
+    <div class="keys"><kbd>空格</kbd> 确认看清　<kbd>↓</kbd> 制动　<kbd>↑</kbd> 加速　<kbd>←</kbd><kbd>→</kbd> 转向　<kbd>P</kbd> 暂停<br><kbd>Q</kbd> <kbd>E</kbd> 转向灯　<kbd>Shift</kbd> + <kbd>↓</kbd> 急刹　<kbd>M</kbd> 静音　<kbd>F</kbd> 全屏</div>
     <p id="disclosure" class="hint"></p>
     <div class="buttons"><button id="cancelStart">返回设置</button><button class="primary" id="ready">准备好了</button></div>
   </div>

@@ -3,6 +3,7 @@ import { addBuildings } from './buildings.js';
 import { addTraffic } from './traffic.js';
 import { buildRoad } from './road.js';
 import { plant } from './plant.js';
+import { addPedestrians } from './sidewalk.js';
 import { addSigns } from './signs.js';
 
 export function rng(seed) {
@@ -39,16 +40,35 @@ function reference(route) {
 
 export async function loadAssets(){
   const load=new T.TextureLoader();
-  const [sky,asphalt,canopy]=await Promise.all(['sky','asphalt','canopy'].map(k=>load.loadAsync(globalThis.ROAD_ASSETS?.[k]||'./assets/'+k+'.webp')));
-  for(const m of [sky,asphalt,canopy]) m.colorSpace=T.SRGBColorSpace;
-  asphalt.wrapS=asphalt.wrapT=T.MirroredRepeatWrapping;asphalt.anisotropy=12;
-  return {sky,asphalt,canopy};
+  const keys=['sky','asphalt','canopy','facades','sprays','materials'];
+  const assets={};
+  await Promise.all(keys.map(async k=>{
+    const m=await load.loadAsync(globalThis.ROAD_ASSETS?.[k]||'./assets/'+k+'.webp');
+    m.colorSpace=T.SRGBColorSpace;
+    assets[k]=m;
+  }));
+  const atlas=assets.materials.image;
+  for(const [i,k] of ['wall','grass','paving','forestfloor'].entries()){
+    const c=document.createElement('canvas'), w=atlas.width/2,h=atlas.height/2;
+    c.width=c.height=768;
+    c.getContext('2d').drawImage(atlas,(i%2)*w+5,Math.floor(i/2)*h+5,w-10,h-10,0,0,768,768);
+    assets[k]=new T.CanvasTexture(c);
+    assets[k].colorSpace=T.SRGBColorSpace;
+  }
+  for(const k of ['asphalt','wall','grass','paving','forestfloor']){
+    const m=assets[k];
+    m.wrapS=m.wrapT=T.MirroredRepeatWrapping;m.anisotropy=12;
+  }
+  return assets;
 }
 
 export function makeWorld(route, signs, assets) {
   const scene=new T.Scene(), {at,yaw}=reference(route);
-  const camera=new T.PerspectiveCamera(57,16/9,.12,1120);
-  scene.fog=new T.FogExp2(0xb8d4e2,0.00285);
+  const camera=new T.PerspectiveCamera(51,16/9,.12,1120);
+  const rear=new T.PerspectiveCamera(16,3.5,.28,236);
+  const driverMirror=new T.PerspectiveCamera(20,2,.18,180);
+  scene.background=new T.Color(0xc7dae4);
+  scene.fog=new T.FogExp2(0xc7d6da,0.00338);
   const sun=new T.DirectionalLight(0xfff0cf,2.42);
   sun.castShadow=true;
   sun.shadow.mapSize.set(2048,2048);
@@ -103,22 +123,54 @@ export function makeWorld(route, signs, assets) {
   buildRoad(ctx); plant(ctx);addBuildings(ctx);
   const setSigns=addSigns(ctx);
   flush();
-  const moveTraffic=addTraffic(ctx);
+  const moveTraffic=addTraffic(ctx), walkers=addPedestrians(ctx);
   const lane=(route.lanes-1)*route.laneWidth/2;
   const dir=new T.Vector3(52,85,49);
-  function position(s,t,speed,lateral=0,heading=0,brake=0) {
-    const x=lane+lateral;
-    const eye=at(s,x,1.43+.003*Math.sin(s*2.5));
+  // Eye is offset to the left seat of a 1.84 m car. Body motion and
+  // forward sightline both follow the simulated heading, including on bends.
+  let lastMirror=-Infinity;
+  function position(s,t,speed,lateral=0,heading=0,body=null,recover=false) {
+    const x=lane+lateral, azimuth=yaw(s)-heading;
+    const heave=Math.min(1,speed/9)*(.0029*Math.sin(s*1.75)+.0014*Math.sin(s*3.09)+.0038*Math.sin(s*.56));
+    const roll=body?.roll||0, pitch=body?.pitch||0;
+    const eye=at(s,x,1.305+heave-.25*roll);
+    const offset=-.353-.39*roll;
+    eye.x+=offset*Math.cos(azimuth); eye.z-=offset*Math.sin(azimuth);
     camera.position.copy(eye);
-    const ahead=at(s+16,x,1.43);
-    camera.rotation.order='YXZ';
-    camera.rotation.set(Math.atan2(ahead.y-eye.y,16)-.032-.008*brake,
-      yaw(s+2)-heading,0,'YXZ');
+    const grade=Math.atan2(at(s+6,x).y-at(s-6,x).y,12);
+    camera.rotation.set(grade-.032+pitch*.74,azimuth,roll*.62,'YXZ');
+    rear.position.copy(eye);
+    rear.position.y+=.15;
+    rear.position.x+=.35*Math.cos(azimuth);rear.position.z-=.35*Math.sin(azimuth);
+    rear.rotation.set(-grade-.037-pitch*.62,azimuth+Math.PI,-roll*.62,'YXZ');
+    // Left exterior mirror has a different optical centre from the roof pod.
+    driverMirror.position.copy(eye);
+    driverMirror.position.x-=.70*Math.cos(azimuth)+.48*Math.sin(azimuth);
+    driverMirror.position.z+=.70*Math.sin(azimuth)-.48*Math.cos(azimuth);
+    driverMirror.position.y-=.19;
+    driverMirror.rotation.set(-grade-.055-pitch*.62,azimuth+Math.PI-.245,-roll*.62,'YXZ');
     sky.position.copy(eye);
-    const focus=at(s+24,0,0);
-    focus.multiplyScalar(10).round().multiplyScalar(.1);
+    const focus=at(s+22,0,0);
     sun.target.position.copy(focus);sun.position.copy(focus).add(dir);
-    setSigns(s);moveTraffic(s,t,speed);
+    setSigns(s);walkers(s,t);
+    return moveTraffic(s,t,speed,lateral,recover);
+  }
+  function mirror(renderer,target,sideTarget,t,force=false){
+    if(!force && t>=lastMirror && t-lastMirror<1/20)return;
+    const old=renderer.getRenderTarget(),auto=renderer.shadowMap.autoUpdate;
+    // Reuse the main camera's last shadow map and shorten the view distance.
+    // The sky follows the car so reducing its radius preserves its projection.
+    lastMirror=t;
+    try{
+      renderer.shadowMap.autoUpdate=false;
+      renderer.setRenderTarget(target);sky.scale.setScalar(.22);
+      renderer.render(scene,rear);
+      renderer.setRenderTarget(sideTarget);sky.scale.setScalar(.175);
+      renderer.render(scene,driverMirror);
+    }finally{
+      sky.scale.setScalar(1);
+      renderer.setRenderTarget(old);renderer.shadowMap.autoUpdate=auto;
+    }
   }
   function dispose(){
     const maps=new Set(), materials=new Set(), meshes=new Set();
@@ -131,5 +183,5 @@ export function makeWorld(route, signs, assets) {
     maps.forEach(m=>{if(!Object.values(assets).includes(m))m.dispose();});
     meshes.forEach(g=>g.dispose());sun.shadow.dispose();
   }
-  return {scene,camera,position,dispose,at,lane};
+  return {scene,camera,position,mirror,dispose,at,lane};
 }

@@ -14,7 +14,7 @@ test('offline edition inlines program, photo textures and style sheet',t=>{
   const output=join(scratch,'RoadSimulation.html');
   execFileSync(process.execPath,[fileURLToPath(new URL('../build.mjs',import.meta.url)),output]);
   const html=readFileSync(output,'utf8');
-  assert.equal((html.match(/data:image\/webp;base64,/g)||[]).length,3);
+  assert.equal((html.match(/data:image\/webp;base64,/g)||[]).length,6);
   assert.ok(!/<script[^>]+src=|<link rel="stylesheet"/.test(html));
   const code=html.match(/<script>([\s\S]+?)<\/script>/)[1];
   new Script(code);

@@ -37,7 +37,7 @@ function face(type,value){
     g.fillText(String(value),320,723,500);
   }
   for(const y of [49,755]){g.fillStyle='#999c96';g.beginPath();g.arc(320,y,5,0,Math.PI*2);g.fill();}
-  const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;map.anisotropy=12;
+  const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;map.anisotropy=12;map.userData.studyPanel=true;
   return new T.MeshBasicMaterial({map});
 }
 
@@ -68,8 +68,8 @@ export function addSigns({scene,at,yaw,route,signs}){
   // Present the whole face on the same geometrical rule for both treatments.
   return s=>panels.forEach(({g,o,before},i)=>{
     const sign=signs[i];
-    g.visible=s>=(sign.prior??sign.onset)&&s<sign.s+6;
-    o.visible=s>=sign.onset;
+    g.visible=(sign.practice||s>=(sign.prior??sign.onset))&&s<sign.s+242;
+    o.visible=(!before&&sign.practice)||s>=sign.onset;
     if(before)before.visible=!o.visible;
   });
 }

@@ -15,7 +15,13 @@ const root = realpathSync(dirname(fileURLToPath(import.meta.url)));
 const defaultDir = process.env.ROAD_DATA_DIR || join(homedir(), 'RoadSimulation-data');
 const maxBytes = 8 * 1024 * 1024;
 const trialHeader = new Study({id:'urban'}).csv().trim();
-const telemetryHeader = 'time_ms,station_m,speed_mph,steer,brake,throttle,x_m,z_m,offset_m,space,frame_ms,width_px,height_px,cruise';
+const legacyTrialHeader = trialHeader.split(',').slice(0,22).join(',');
+const legacyTelemetryHeader = 'time_ms,station_m,speed_mph,steer,brake,throttle,x_m,z_m,offset_m,space,frame_ms,width_px,height_px,cruise';
+const telemetryHeader = legacyTelemetryHeader + ',wheel_rad,heading_rad,yaw_rate,ax_mps2,ay_mps2,rpm,gear,input_device,lead_gap_m,collision,signal';
+const telemetryColumns = telemetryHeader.split(',');
+const codes = [
+  ['input_device',[0,1,2,3]], ['collision',[0,1,2]], ['signal',[-1,0,1]]
+].map(([name,values]) => [telemetryColumns.indexOf(name),values]);
 const identity = ['id','subject','route','mode','createdAt'];
 const fields = [...identity,'state','trials','telemetry'];
 const uid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -47,10 +53,15 @@ function storage(dir) {
 // Only the exporter's constrained CSV dialect is accepted. No free text,
 // embedded delimiters, worksheet formulas or additional participant attributes.
 const numeric = s => /^-?\d{1,16}(\.\d{1,18})?([eE][-+]?\d{1,3})?$/.test(s) && Number.isFinite(+s);
-function clean(raw, header) {
+// Keep the submitted file unchanged. Normalize only in memory so old runs can
+// share an export with the new ones without inventing measurements.
+function clean(raw, header, legacyHeader) {
   const lines = raw.replace(/^\uFEFF/,'').replace(/\r\n/g,'\n').replace(/\n$/,'').split('\n');
-  check(lines.shift() === header);
-  return lines;
+  const found = lines.shift();
+  if (found === header) return {rows:lines,legacy:false};
+  check(found === legacyHeader);
+  const padding = ','.repeat(header.split(',').length - legacyHeader.split(',').length);
+  return {rows:lines.map(line => line + padding),legacy:true};
 }
 function subjectCell(code) { return code.startsWith('-') ? "'" + code : code; }
 function unquote(cell) {
@@ -77,10 +88,10 @@ function validateTrials(rows, data) {
   return parsed;
 }
 function validateTelemetry(rows) {
-  const n = telemetryHeader.split(',').length;
   for (const row of rows) {
     const c = row.split(',').map(unquote);
-    check(c.length === n && c.every(v => !v || numeric(v)));
+    check(c.length === telemetryColumns.length && c.every(v => !v || numeric(v)));
+    for (const [index,values] of codes) check(c[index] === '' || values.includes(Number(c[index])));
   }
 }
 function parse(data) {
@@ -90,13 +101,16 @@ function parse(data) {
   check(['urban','freeway'].includes(data.route) && ['mixed','led','static','change'].includes(data.mode));
   check(['partial','complete'].includes(data.state));
   check(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/.test(data.createdAt) && Number.isFinite(Date.parse(data.createdAt)));
-  const trials = clean(data.trials,trialHeader), telemetry = clean(data.telemetry,telemetryHeader);
+  const {rows:trials,legacy:legacyTrials} = clean(data.trials,trialHeader,legacyTrialHeader);
+  const {rows:telemetry,legacy} = clean(data.telemetry,telemetryHeader,legacyTelemetryHeader);
+  check(!legacyTrials || (legacy && data.mode !== 'change'));
   validateTelemetry(telemetry);
   const parsed = validateTrials(trials,data);
-  return {trials,telemetry,parsed};
+  return {trials,telemetry,parsed,schemaVersion:legacy ? 1 : 2,legacyTrials};
 }
 
 function advances(before, after) {
+  if (before.schemaVersion !== after.schemaVersion || before.legacyTrials !== after.legacyTrials) return false;
   if (before.telemetry.length > after.telemetry.length ||
       !before.telemetry.every((line,i) => after.telemetry[i] === line)) return false;
   return before.parsed.every((row,i) => {
@@ -212,7 +226,7 @@ export function exportCsv(directory = defaultDir) {
 }
 function writeExports(sessions,out) {
   const headers = {
-    sessions:'session_id,created_at,state,subject,route,mode,trial_rows,telemetry_rows',
+    sessions:'session_id,created_at,state,subject,route,mode,trial_rows,telemetry_rows,schema_version',
     trials:'session_id,created_at,state,' + trialHeader,
     telemetry:'session_id,created_at,state,' + telemetryHeader
   };
@@ -223,11 +237,11 @@ function writeExports(sessions,out) {
   for (const entry of readdirSync(sessions, {withFileTypes:true})) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || !uid.test(entry.name.slice(0,-5))) continue;
     const data = JSON.parse(readFileSync(join(sessions,entry.name),'utf8'));
-    const {trials,telemetry} = parse(data);
+    const {trials,telemetry,schemaVersion} = parse(data);
     check(data.id + '.json' === entry.name);
     const prefix = [data.id,data.createdAt,data.state].join(',') + ',';
     appendFileSync(name('sessions'), prefix +
-      [subjectCell(data.subject),data.route,data.mode,trials.length,telemetry.length].join(',') + '\r\n');
+      [subjectCell(data.subject),data.route,data.mode,trials.length,telemetry.length,schemaVersion].join(',') + '\r\n');
     for (const [key,rows] of Object.entries({trials,telemetry})) {
       if (rows.length) appendFileSync(name(key),prefix + rows.join('\r\n' + prefix) + '\r\n');
     }
