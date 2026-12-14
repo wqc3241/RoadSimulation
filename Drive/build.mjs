@@ -14,7 +14,7 @@ const three=txt('vendor/three.module.min.js').replace(/export\s*\{([^}]+)\};?\s*
   return 'return {'+keys.join(',')+'};';
 });
 js+='/* '+txt('vendor/LICENSE.three')+' */\nconst T=(()=>{'+three+'})();\n';
-for (const id of ['routes','study','storage','buildings','traffic','signs','plant','road','sidewalk','world','cockpit','dynamics','controls','audio','main']){
+for (const id of ['routes','study','storage','buildings','traffic','signs','plant','road','sidewalk','view','world','wheel','console','infotainment','cockpit','dynamics','controls','audio','main']){
   const names=[];
   const mod=txt('src/'+id+'.js')
     .replace(/^import .*?;[ \t]*$/gm,'')

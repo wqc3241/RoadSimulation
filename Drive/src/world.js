@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { driverProjection,sightline } from './view.js';
 import { addBuildings } from './buildings.js';
 import { addTraffic } from './traffic.js';
 import { buildRoad } from './road.js';
@@ -65,8 +66,12 @@ export async function loadAssets(){
 export function makeWorld(route, signs, assets) {
   const scene=new T.Scene(), {at,yaw}=reference(route);
   const camera=new T.PerspectiveCamera(51,16/9,.12,1120);
+  // The sight line through the left-hand steering column is x=695/1920.
+  // Keep the road physically straight, not yawed toward the passenger seat.
+  driverProjection(camera);
   const rear=new T.PerspectiveCamera(16,3.5,.28,236);
   const driverMirror=new T.PerspectiveCamera(20,2,.18,180);
+  const passengerMirror=new T.PerspectiveCamera(22,2.16,.18,180);
   scene.background=new T.Color(0xc7dae4);
   scene.fog=new T.FogExp2(0xc7d6da,0.00338);
   const sun=new T.DirectionalLight(0xfff0cf,2.42);
@@ -134,14 +139,14 @@ export function makeWorld(route, signs, assets) {
     const heave=Math.min(1,speed/9)*(.0029*Math.sin(s*1.75)+.0014*Math.sin(s*3.09)+.0038*Math.sin(s*.56));
     const roll=body?.roll||0, pitch=body?.pitch||0;
     const eye=at(s,x,1.305+heave-.25*roll);
-    const offset=-.353-.39*roll;
+    const offset=sightline.seatX-.39*roll;
     eye.x+=offset*Math.cos(azimuth); eye.z-=offset*Math.sin(azimuth);
     camera.position.copy(eye);
     const grade=Math.atan2(at(s+6,x).y-at(s-6,x).y,12);
     camera.rotation.set(grade-.032+pitch*.74,azimuth,roll*.62,'YXZ');
     rear.position.copy(eye);
     rear.position.y+=.15;
-    rear.position.x+=.35*Math.cos(azimuth);rear.position.z-=.35*Math.sin(azimuth);
+    rear.position.x-=sightline.seatX*Math.cos(azimuth);rear.position.z+=sightline.seatX*Math.sin(azimuth);
     rear.rotation.set(-grade-.037-pitch*.62,azimuth+Math.PI,-roll*.62,'YXZ');
     // Left exterior mirror has a different optical centre from the roof pod.
     driverMirror.position.copy(eye);
@@ -149,13 +154,18 @@ export function makeWorld(route, signs, assets) {
     driverMirror.position.z+=.70*Math.sin(azimuth)-.48*Math.cos(azimuth);
     driverMirror.position.y-=.19;
     driverMirror.rotation.set(-grade-.055-pitch*.62,azimuth+Math.PI-.245,-roll*.62,'YXZ');
+    passengerMirror.position.copy(eye);
+    passengerMirror.position.x+=1.425*Math.cos(azimuth)-.48*Math.sin(azimuth);
+    passengerMirror.position.z-=1.425*Math.sin(azimuth)+.48*Math.cos(azimuth);
+    passengerMirror.position.y-=.19;
+    passengerMirror.rotation.set(-grade-.055-pitch*.62,azimuth+Math.PI+.28,-roll*.62,'YXZ');
     sky.position.copy(eye);
     const focus=at(s+22,0,0);
     sun.target.position.copy(focus);sun.position.copy(focus).add(dir);
     setSigns(s);walkers(s,t);
     return moveTraffic(s,t,speed,lateral,recover);
   }
-  function mirror(renderer,target,sideTarget,t,force=false){
+  function mirror(renderer,target,sideTarget,rightTarget,t,force=false){
     if(!force && t>=lastMirror && t-lastMirror<1/20)return;
     const old=renderer.getRenderTarget(),auto=renderer.shadowMap.autoUpdate;
     // Reuse the main camera's last shadow map and shorten the view distance.
@@ -167,6 +177,8 @@ export function makeWorld(route, signs, assets) {
       renderer.render(scene,rear);
       renderer.setRenderTarget(sideTarget);sky.scale.setScalar(.175);
       renderer.render(scene,driverMirror);
+      renderer.setRenderTarget(rightTarget);
+      renderer.render(scene,passengerMirror);
     }finally{
       sky.scale.setScalar(1);
       renderer.setRenderTarget(old);renderer.shadowMap.autoUpdate=auto;

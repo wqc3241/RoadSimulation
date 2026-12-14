@@ -4,7 +4,7 @@ const TAU=Math.PI*2;
 const vector=(x,y,z)=>new T.Vector3(x,y,z);
 const up=vector(0,1,0);
 
-// Each atlas was photographed against a pale matte. Recover straight-alpha
+// Each generated atlas uses a pale matte. Recover straight-alpha
 // foliage before mip generation; dark transparent borders avoid pale halos.
 function leaves(source, close=false) {
   const c=document.createElement('canvas'),g=c.getContext('2d');
@@ -289,7 +289,7 @@ export function plant({scene,assets,route:r,at,yaw,rand,signs}) {
     const R=H*(bush?.69:.33+rand()*.116);
     const tile=rand()<.16?5:Math.floor(rand()*5);
     const angle=q+(x>0?-1:1)*(.34+rand()*.59);
-    const detailed=sprays&&(near||bush);
+    const detailed=sprays&&(near||bush||(urban&&x>edge&&x<34));
     if(detailed)crown(chunk,base,H,R,bush,random,tint);
     if(detailed||Math.abs(x)<35)groundShadow(s,x,H,bush);
     distant(detailed?chunk.proxy:chunk.forest,base,H,R,bush,angle,tile,tint,

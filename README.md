@@ -4,7 +4,7 @@
 
 The WebGL 2 simulator in **Drive** reimplements the original driving experiment with fixed sign stations, paired digital and static speed limits, a separate in-place digital change task, and local or researcher-hosted data collection. The original Unity project is preserved alongside it.
 
-Version 2.1 defaults to driver-controlled steering and pedals, a stationary start and an automatic transmission. It includes unrecorded practice, a rolling takeover option, assisted cruise, two live mirrors, lane changes, reactive traffic, surface and vehicle sound, controller enrollment and a 25-column motion log. See the [driver guide](Drive/README.md) for calibration, experimental conditions and limitations.
+Version 2.2 defaults to driver-controlled steering and pedals, a stationary start and an automatic transmission. It includes unrecorded practice, a rolling takeover option, assisted cruise, a left-hand-drive cockpit modeled after US Civic Touring cabin photos, three live mirrors, lane changes, reactive traffic, surface and vehicle sound, controller enrollment and a 25-column motion log. See the [driver guide](Drive/README.md) for calibration, experimental conditions and limitations.
 
 | Grand River Ave · 990 m | US-127 · 840 m |
 | --- | --- |

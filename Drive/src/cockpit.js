@@ -1,9 +1,17 @@
 // Separate interior camera keeps close surfaces out of the road camera's depth range.
 import * as T from 'three';
+import { driverProjection } from './view.js';
+import { mountWheel } from './wheel.js';
+import { mountConsole } from './console.js';
+import { mountDisplay } from './infotainment.js';
 
-export function makeCockpit(mirrorMap = null, driverMap = null) {
+export function makeCockpit(mirrorMap = null, driverMap = null, passengerMap = null) {
   const scene = new T.Scene();
   const f = 1050, camera = new T.PerspectiveCamera(2 * Math.atan(540 / f) * 180 / Math.PI, 16 / 9, 10, 4900);
+  // Asymmetric crop of the driver-eye perspective. The steering column,
+  // instrument cluster and forward road direction share the principal point.
+  // The extra area on the right contains the centre console and passenger dash.
+  driverProjection(camera,true);
   const materials = new Set(), maps = new Set(), batches = new Map();
   const pi = Math.PI, TAU = 2 * pi, sin = Math.sin, cos = Math.cos;
   let seed = 1817;
@@ -111,7 +119,7 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
   const alloy = mat({color:0x9c9d9b,roughness:.35,metalness:.24},true);
   const obsidian = mat({color:0x141618,roughness:.33,metalness:.11},true);
   const shell = gradient(['#333a3e','#15181b','#0e1012','#07090a','#181d20','#0b0d0f'],6);
-  const suede = gradient(['#1a1c20','#424649','#505457','#34383b','#26272b','#131517'],21);
+  const suede = gradient(['#555654','#898984','#b2b1a9','#95968e','#8a8980','#474744'],23);
   const silver = gradient(['#242523','#888985','#e8eff4','#72767b','#adb3b5','#424749','#191a1a'],12,true);
   const gunmetal = gradient(['#171919','#383c3f','#1b1c1f','#1a1e22','#0d1116'],7,true);
   // Rounded in perspective, with each trim piece following its own curved envelope.
@@ -150,11 +158,11 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
       c.fillRect(w*rand(),h*rand(),rand()*.9+.1,.75);
     }
   });
-  strip(mat({map:glare,transparent:true,depthWrite:false}),-80,2000,()=>-60,()=>794,2920,3690,1,8);
-  const roof=x=>29+67*((x-1180)/1220)**2;
-  strip(seal,-160,2140,()=>-198,shift(roof,23),2740,2530,7);
-  strip(suede,-160,2140,()=>-140,roof,2410,2380,7);
-  strip(trim,-160,2140,shift(roof,-4),shift(roof,4),2490,2460);
+  strip(mat({map:glare,transparent:true,depthWrite:false}),-80,2800,()=>-60,()=>794,2920,3690,1,8);
+  const roof=x=>14+57*((x-1270)/1430)**2;
+  strip(seal,-160,2850,()=>-198,shift(roof,23),2740,2530,7);
+  strip(suede,-160,2850,()=>-140,roof,2410,2380,7);
+  strip(trim,-160,2850,shift(roof,-4),shift(roof,4),2490,2460);
   const ceramic=image(256,64,c=>{
     c.fillStyle='#0b1012';
     for(let i=0;i<32;i++) for(let j=0;j<7;j++) {
@@ -162,16 +170,16 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
     }
   });
   ceramic.wrapS=T.RepeatWrapping;
-  strip(mat({map:ceramic,transparent:true}),0,2000,shift(roof,21),shift(roof,40),2610,2630,24);
+  strip(mat({map:ceramic,transparent:true}),0,2850,shift(roof,21),shift(roof,40),2610,2630,24);
   const bodyEdge = gradient(['#050708','#24292d','#101215','#020305'],5);
   // Driver's A-pillar is closer and broader. Its lower junction meets the door sail.
   for(const left of [true,false]) {
     const windEdge=y=>left
-      ? 358-.102*y+.000039*y*y+78*gauss(y,22,91)+30*gauss(y,818,88)
-      : 1849+.184*y-73*gauss(y,23,90)-128*gauss(y,806,84);
+      ? 290+.218*y+.000025*y*y
+      : 2540-.445*y-.000072*y*y;
     const pillar=(m,from,to,d)=>{
       surface(m,68,6,(u,v)=>{
-        const y=u*(left?823:819)-60, width=(left?1:.78)*lerp(1.01,.65,u);
+        const y=u*(left?820:812)-60, width=(left?.805:.705)*lerp(1,.76,u);
         const x=windEdge(y)+(left?-1:1)*width*lerp(from,to,v);
         return front(x,y,d+300*u-16*sin(pi*v));
       },3);
@@ -182,8 +190,14 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
     pillar(suede,47,144,2110);
     pillar(black,143,167,2030);
     pillar(seal,166,184,2010);
-    const bottom=x=>left?690+.22*x:746-.16*(x-1720);
-    if(left) strip(black,-200,315,bottom,()=>1220,2600,1690);
+    const bottom=x=>left?796-.15*x:735+.16*(x-2220);
+    if(left)strip(black,-200,410,bottom,()=>1490,2950,2170);
+    else {
+      const lower=x=>737+.23*(x-2290);
+      strip(seal,2252,2750,shift(lower,-25),lower,2670,2690,2);
+      strip(hide,2252,2750,lower,shift(lower,49),2680,2510,2);
+      strip(shell,2380,2570,x=>805+.11*(x-2220),x=>809+.11*(x-2220),2490);
+    }
   }
   const mask=mat({color:0x0c1112});
   // The externally supplied rear camera renders straight backward; mirror only once.
@@ -209,96 +223,93 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
   panel(basic(0x7abb83),1511,199,4,3,1,1830);
   if(mirrorMap) {
     const side={skew:27,slope:.056,arch:5,taper:14,bow:9};
-    panel(obsidian,104,690,164,46,15,2890,{skew:48,slope:.27});
-    panel(shell,76,621,233,131,46,2840,side);
-    panel(black,77,619,218,116,37,2810,side);
+    panel(obsidian,253,718,243,52,15,2890,{skew:48,slope:.27});
+    panel(shell,169,640,340,170,59,2840,side);
+    panel(black,169,637,319,152,44,2810,side);
     const wing=driverMap?mat({map:driverMap,color:0xe2edeb}):mirror;
-    panel(wing,77,620,202,100,29,2795,{...side,flip:true});
-    panel(glareLayer,77,620,202,100,29,2788,side);
+    panel(wing,168,640,303,140,39,2795,{...side,flip:true});
+    panel(glareLayer,168,640,303,140,39,2788,side);
   }
 
+  if(passengerMap) {
+    const shape={skew:-13,slope:-.016,arch:3,taper:9,bow:6};
+    const glass=mat({map:passengerMap,color:0xe2edea});
+    panel(black,2332,718,198,42,14,2890,{skew:-40,slope:-.18});
+    panel(shell,2400,659,261,132,54,2840,shape);
+    panel(trim,2400,659,242,119,45,2810,shape);
+    panel(black,2400,659,235,112,42,2800,shape);
+    panel(glass,2401,659,225,104,40,2790,{...shape,flip:true});
+    panel(glareLayer,2401,659,225,104,40,2785,shape);
+  }
   // Full-width padded dashboard. The top catches sky light, dropping into shadow at the waterfall.
-  const sill=x=>772-.000026*(x-1140)**2-15*gauss(x,200,220);
-  const lip=x=>854-45*gauss(x,410,410)-28*gauss(x,1860,390);
-  const belt=x=>1041-65*gauss(x,285,385)-77*gauss(x,1990,515);
-  strip(seal,-180,2100,shift(sill,-15),shift(sill,6),3570);
-  strip(lining,-160,2100,sill,lip,3480,2630,6,8);
-  strip(grille,410,1750,shift(sill,10),shift(sill,21),3060,3010,4);
-  strip(trim,410,1750,shift(sill,21),shift(sill,24),2990);
-  strip(hide,-140,2140,shift(lip,-12),belt,2510,2200,7,9);
-  strip(gunmetal,-180,2120,shift(belt,-19),()=>1250,2170,2020,5,4);
-  strip(silver,-180,2120,shift(belt,-24),shift(belt,5),2150,2090,5,4);
-  strip(trim,-180,2120,shift(belt,4),shift(belt,11),2090,2060,5);
+  const sill=x=>761-.000025*(x-1280)**2-18*gauss(x,410,210);
+  const lip=x=>871-.000020*(x-1110)**2-35*gauss(x,380,220);
+  const belt=x=>1042-.000021*(x-1010)**2;
+  strip(seal,-180,2700,shift(sill,-11),shift(sill,6),3570);
+  strip(lining,-160,2700,sill,lip,3480,2630,6,8);
+  // Soft moulded transitions from the pillar bases into the dash pad.
+  panel(lining,468,783,179,77,23,2110,{slope:.014,taper:-41,skew:12});
+  panel(lining,2257,772,288,82,25,2200,{slope:.038,taper:-96,skew:-14});
+  panel(grille,2230,789,159,27,13,2170,{slope:.024,skew:26});
+  strip(grille,488,2240,shift(sill,15),shift(sill,28),3060,3010,4);
+  strip(trim,488,2240,shift(sill,27),shift(sill,30),2990);
+  strip(hide,-140,2700,shift(lip,-12),shift(belt,13),2610,2230,8,9);
+  strip(black,-150,2710,shift(belt,-7),()=>1540,2250,2140,7,6);
+  strip(trim,390,2510,shift(belt,-13),shift(belt,1),2160);
+  strip(gunmetal,372,2480,shift(belt,-3),shift(belt,11),2155);
+  // Passenger glovebox and soft rolled seam above the aluminium strip.
+  const glove=x=>1303-.065*(x-1600);
+  strip(rubber,1650,2440,glove,shift(glove,7),2100);
+  strip(trim,1650,2440,shift(glove,6),shift(glove,9),2098);
+  panel(black,2025,1308,168,28,11,2095,{slope:-.06,bow:4});
+  panel(silver,2024,1296,129,4,1,2090,{slope:-.06});
   function seam(path,x0,x1,y,d,step=8){
     strip(rubber,x0,x1,shift(path,y),shift(path,y+1.4),d+3,d+3);
-    for(let x=x0;x<x1;x+=step) {
+    for(let x=x0;x<x1;x+=step)
       surface(stitch,1,1,(u,v)=>front(x+step*.68*u,path(x+step*.68*u)+y+1.9*v,d));
-    }
   }
-  seam(lip,0,1980,16,2380); seam(lip,0,1980,22,2375);
-  // Door cap and tweeter at base of the driver-side window.
-  strip(hide,-150,251,x=>701+x*.16,()=>1100,2300,2020);
-  panel(trim,245,982,11,469,5,2010,{skew:-11});
-  strip(trim,-210,243,x=>773+.36*x,x=>788+.36*x,2010,1960);
-  strip(black,-160,243,x=>782+.36*x,()=>1210,1930,1640);
-  strip(silver,-210,243,x=>811+.43*x,x=>832+.43*x,1850);
-  strip(shell,-210,243,x=>831+.43*x,()=>1250,1820,1450);
-  panel(trim,104,763,177,46,20,2190,{skew:22,slope:.18});
-  panel(grille,104,763,164,34,16,2160,{skew:22,slope:.18});
-  panel(black,109,992,184,72,29,1650,{slope:.13,taper:10});
-  panel(silver,120,986,120,20,9,1610,{slope:.12,skew:-15});
-  // Swept multi-vane vents with radiused corners, rotating louvers and knurled adjusters.
-  function airVent(x,y,w,h,slope,skew) {
-    const style={slope,skew,arch:4,taper:18,bow:7};
-    for(const [m,by,r,d] of [[shell,33,35,2040],[bright,22,31,2025],[gunmetal,15,28,2010],[trim,7,25,1995],[shadow,0,23,1970]]) {
-      panel(m,x,y,w+by,h+by,r,d,style);
-    }
-    for(let j=-3;j<=3;j++) {
-      panel(black,x+j*w/8,y+j*w/8*slope,6,h-6,3,1950,{slope,skew:skew*.8});
-    }
-    for(let j=0;j<6;j++) {
-      const v=(j+.5)/6-.5, yr=y+v*h, xr=x+skew*v;
-      const ww=w-12-18*v-18*(2*v)**6;
-      const opt={slope,skew:1.5,arch:3,bow:7};
-      panel(vent,xr,yr,ww,h/7.5,4,1930,opt);
-      panel(trim,xr,yr-6,ww-3,2.6,1,1924,opt);
-    }
-    panel(shell,x,y,89,34,9,1900,{slope});
-    panel(bright,x,y-3,80,19,6,1890,{slope});
-    panel(black,x,y-1,74,8,2,1880,{slope});
-    for(let j=-6;j<=6;j++) {
-      surface(trim,1,1,(u,v)=>front(x+4*j+2*u,y-4+6*v+(4*j)*slope,1870));
-    }
-  }
-  airVent(385,905,263,120,.116,27);
-  airVent(1559,940,294,126,-.104,-13);
-  airVent(1986,897,304,126,-.104,-13);
-  panel(gunmetal,1769,917,91,152,15,1950,{slope:-.10,skew:-12});
-  panel(black,1771,886,78,73,12,1930,{slope:-.10,skew:-5});
-  const triangle=image(128,128,c=>{
-    c.beginPath();c.moveTo(64,14);c.lineTo(121,111);c.lineTo(7,111);c.closePath();
-    c.strokeStyle='#e25348';c.lineWidth=9;c.stroke();
-    c.fillStyle='#a83127';c.fill();
-  });
-  panel(mat({map:triangle,transparent:true}),1772,884,32,32,1,1920,{slope:-.1,skew:1});
-  panel(trim,1767,957,75,47,7,1910,{slope:-.1});
-  panel(bright,1767,954,52,21,5,1900,{slope:-.1});
-  strip(silver,1400,2080,x=>1036-.099*(x-1400),x=>1042-.099*(x-1400),2010);
-  strip(shell,1400,2080,x=>1042-.099*(x-1400),()=>1200,2000,1830);
+  seam(belt,420,2415,-34,2180);seam(belt,420,2415,-29,2178);
+  // Near-side window sill, tweeter, latch and upper door card.
+  const rail=x=>807-.163*x, ridge=x=>1053-.393*x;
+  strip(seal,-100,432,shift(rail,-19),shift(rail,5),2540,2370,2,4);
+  strip(hide,-110,404,rail,ridge,2340,2060,3,6);
+  strip(trim,-110,404,ridge,shift(ridge,13),2040,2010);
+  strip(black,-110,404,shift(ridge,11),()=>1510,2010,1580,3,6);
+  strip(shell,-110,402,shift(ridge,33),shift(ridge,242),1970,1700,2,2);
+  strip(silver,-110,397,shift(ridge,220),shift(ridge,231),1660,1640);
+  strip(hide,-110,397,shift(ridge,228),()=>1510,1630,1510,2,3);
+  panel(trim,397,1118,12,648,5,1600,{skew:-13});
+  panel(grille,492,791,119,22,10,2090,{skew:-54,slope:-.05});
+  panel(silver,278,1036,180,101,35,1635,{skew:8,slope:-.34,taper:-2});
+  panel(shadow,279,1036,165,88,33,1610,{skew:9,slope:-.34});
+  panel(gunmetal,285,1039,141,59,22,1585,{skew:7,slope:-.32});
+  panel(bright,288,1031,125,27,11,1560,{skew:8,slope:-.32});
+  panel(black,312,981,40,14,3,1550,{slope:-.32});
+  panel(basic(0xa72617),325,977,5,11,2,1545,{slope:-.32});
+  // Passenger door is seen at a much more oblique angle.
+  const farRail=x=>810+.16*(x-2420);
+  strip(black,2380,2800,farRail,()=>1420,2210,2040,2);
+  strip(hide,2382,2800,shift(farRail,12),shift(farRail,161),2150,2030,2,4);
+  strip(silver,2401,2780,shift(farRail,159),shift(farRail,167),1990);
+  panel(silver,2520,1070,170,79,26,1900,{slope:.28});
+  panel(black,2520,1070,158,67,24,1880,{slope:.28});
+  panel(bright,2520,1064,122,20,6,1860,{slope:.28});
+  mountConsole({T,mat,image,panel,strip,front,surface,mesh,gradient,basic,black,trim,shell,gunmetal,bright,silver,shadow,clamp});
+  mountDisplay({T,mat,image,panel,strip,front,surface,mesh,gradient,basic,black,trim,shell,gunmetal,bright,silver,shadow,clamp});
   // A raised cowl merges into the two vent surrounds. The opening narrows
   // towards the top and covers only the area behind the three instruments.
-  const arch=x=>696+48*((x-960)/395)**2+116*((x-960)/395)**6;
-  const recess=x=>747+68*((x-960)/332)**2+96*((x-960)/332)**8;
-  strip(hide,515,1405,arch,shift(arch,71),2520,1960,4,8);
-  strip(black,522,1398,shift(arch,57),()=>1145,1950,1860,3,6);
-  strip(trim,529,1391,shift(arch,55),shift(arch,64),1940,1920,4,2);
-  strip(shell,530,1390,shift(arch,63),()=>1160,1910,1850,4,5);
-  seam(arch,535,1385,39,1990);
-  seam(arch,535,1385,45,1977);
-  strip(gunmetal,572,1348,recess,()=>1200,1850,1830,3,6);
+  const arch=x=>726+62*((x-960)/365)**2+146*((x-960)/377)**6;
+  const recess=x=>762+62*((x-960)/329)**2+102*((x-960)/343)**8;
+  strip(hide,568,1352,arch,shift(arch,71),2520,1960,4,8);
+  strip(black,572,1348,shift(arch,57),()=>1480,1950,1860,3,6);
+  strip(trim,575,1345,shift(arch,55),shift(arch,64),1940,1920,4,2);
+  strip(shell,576,1344,shift(arch,63),()=>1490,1910,1850,4,5);
+  seam(arch,581,1339,39,1990);
+  seam(arch,581,1339,45,1977);
+  strip(gunmetal,572,1348,recess,()=>1490,1850,1830,3,6);
   strip(silver,586,1334,shift(recess,8),shift(recess,17),1818);
   strip(trim,586,1334,shift(recess,17),shift(recess,23),1815);
-  strip(shadow,604,1316,shift(recess,23),()=>1150,1810);
+  strip(shadow,604,1316,shift(recess,23),()=>1490,1810);
   // True recessed dials. The scales are static printed artwork, their needles
   // are lit parts with real pivots, driven by the transmission and wheel speed.
   function dialFace(isTach) {
@@ -402,7 +413,7 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
   finishSurfaces();
   const tilt=new T.Group(), wheel=new T.Group();
   scene.add(tilt); tilt.add(wheel);
-  tilt.position.set(0,-742,-1350); tilt.rotation.x=-.22;
+  tilt.position.set(0,-777,-1390); tilt.rotation.x=-.24;
   const leatherTex=image(1024,512,(c,w,h)=>{
     c.fillStyle='#25282a'; c.fillRect(0,0,w,h);
     for(let j=0;j<123000;j++) {
@@ -477,41 +488,7 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
     join.position.set(radius*cos(a),radius*sin(a),0);
     join.rotation.z=a;join.rotateX(pi/2);join.scale.y=1.14;
   }
-  function pad(points,depth,z,m,bevel=4) {
-    const shape=new T.Shape(points.map(([x,y])=>new T.Vector2(x,y)));
-    const object=mesh(new T.ExtrudeGeometry(shape,{depth,bevelThickness:bevel,bevelSize:bevel,bevelSegments:4}),m,wheel);
-    object.position.z=z;
-    return object;
-  }
-  for(const side of [-1,1]) {
-    const flip=arr=>arr.map(([x,y])=>[x*side,y]);
-    pad(flip([[85,-92],[381,9],[414,97],[382,198],[353,205],[101,108]]),53,-31,plastic,8);
-    pad(flip([[103,-66],[354,40],[371,101],[355,168],[319,173],[101,90]]),10,23,satin);
-    pad(flip([[115,-40],[349,50],[356,94],[343,151],[317,155],[108,78]]),7,36,obsidian);
-    const controls=new T.Group(); wheel.add(controls);
-    controls.position.set(side*250,93,50); controls.rotation.z=side*.36;
-    const keyImage=image(576,224,c=>{
-      c.textAlign='center'; c.textBaseline='middle';
-      const symbols=side<0?['−','MODE','+','‹','▶Ⅱ','›']:['RES','+','SET','◀','OK','▶'];
-      for(let i=0;i<6;i++) {
-        const x=192*(i%3),y=112*Math.floor(i/3);
-        const g=c.createLinearGradient(0,y,0,y+112);
-        g.addColorStop(0,'#65686c');g.addColorStop(.14,'#353a3e');g.addColorStop(.76,'#202428');g.addColorStop(1,'#141516');
-        c.fillStyle=g;c.beginPath();c.roundRect(x+3,y+3,186,106,18);c.fill();
-        c.fillStyle='#f2f3ed'; c.font='600 '+(symbols[i].length===1?56:37)+'px Arial, sans-serif';
-        c.fillText(symbols[i],x+95,y+58);
-      }
-    });
-    const keys=mesh(new T.PlaneGeometry(191,75),mat({map:keyImage,transparent:true}),controls);
-    keys.rotation.x=-.055;
-  }
-  pad([[-67,-100],[-37,-397],[37,-397],[67,-100]],28,-18,plastic);
-  pad([[-55,-127],[-24,-371],[24,-371],[55,-127]],8,12,satin);
-  pad([[-36,-119],[-14,-339],[14,-339],[36,-119]],8,24,obsidian);
-  const hub=mesh(new T.SphereGeometry(171,56,32),plastic,wheel);
-  hub.scale.set(1.09,.86,.45);hub.position.z=44;
-  const cap=mesh(new T.SphereGeometry(150,52,28),leather,wheel);
-  cap.scale.set(1.09,.87,.43); cap.position.z=70;
+  mountWheel({T,wheel,leather,obsidian,plastic,satin,mat,image,mesh});
   const fill=new T.HemisphereLight(0xc7def6,0xa89782,1.28);
   const sun=new T.DirectionalLight(0xffecca,2.78);sun.position.set(3,5,-2);
   const bounce=new T.DirectionalLight(0xb7d2fb,1.08);bounce.position.set(-4,2,.55);
@@ -521,7 +498,7 @@ export function makeCockpit(mirrorMap = null, driverMap = null) {
   return {
     render(renderer,mph=0,steer=0,t=0,u={}) {
       const speed=Math.max(0,mph),value=Math.round(speed);
-      const gear=u.gear??Math.min(6,1+Math.floor(speed/13));
+      const gear=u.gear??Math.min(6,1+Math.floor(speed/12));
       const status=value+'-'+gear+'-'+Boolean(u.cruise);
       if(status!==lastStatus) {
         dc.clearRect(0,0,384,396);

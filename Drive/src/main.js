@@ -18,7 +18,7 @@ let timing=[],viewKey='',lastFrame=0;
 const num=x=>Math.round(x*1000)/1000;
 const now=()=>performance.now();
 const touch=matchMedia('(pointer:coarse)').matches;
-let controls,command,traffic,mirrorTarget,sideTarget,practice=false,muted=false,touchDriving=false,collision=0;
+let controls,command,traffic,mirrorTarget,sideTarget,rightTarget,practice=false,muted=false,touchDriving=false,collision=0;
 let prevLeft=false,prevRight=false,signalTurn=false,signalSince=0;
 const audio=createAudio();
 const modeNames={mixed:'混合对照',change:'电子牌变速',led:'电子数字牌',static:'普通静态牌'};
@@ -64,7 +64,7 @@ function build(signs){
 }
 function draw(s,t,mph,body=null,recover=false){
   traffic=world.position(s,t,mph*MS,body?.x||0,body?.theta||0,body,recover);
-  world.mirror(renderer,mirrorTarget,sideTarget,t,!freeRun);
+  world.mirror(renderer,mirrorTarget,sideTarget,rightTarget,t,!freeRun);
   renderer.render(world.scene,world.camera);
   cabin.render(renderer,mph,body?.steer||0,t,body||undefined);
 }
@@ -246,7 +246,7 @@ function frame(){
   if(traffic.collision&&!u.crashed)u.crashed='与其他车辆碰撞';
   collision=u.crashed?(traffic.collision?2:1):0;
   audio.update(u,dt,traffic);
-  world.mirror(renderer,mirrorTarget,sideTarget,u.sim);
+  world.mirror(renderer,mirrorTarget,sideTarget,rightTarget,u.sim);
   const time=now()-sessionStart;
   response(time);
   renderer.render(world.scene,world.camera);
@@ -395,7 +395,8 @@ async function main(){
   assets=await loadAssets();
   mirrorTarget=new T.WebGLRenderTarget(700,200,{depthBuffer:true});
   sideTarget=new T.WebGLRenderTarget(360,180,{depthBuffer:true});
-  cabin=makeCockpit(mirrorTarget.texture,sideTarget.texture);
+  rightTarget=new T.WebGLRenderTarget(324,150,{depthBuffer:true});
+  cabin=makeCockpit(mirrorTarget.texture,sideTarget.texture,rightTarget.texture);
   controls=setupControls($,panel,keys);storage=await db;
   $('storage').textContent=storage.collect?'研究端收集 · 浏览器保留副本':storage.local?'本机自动保存 · 可导出 CSV':'临时记录 · 结束后请导出';
   $('start').disabled=$('practice').disabled=false;
