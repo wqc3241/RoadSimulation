@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Road Simulation · 限速标志反应实验</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body data-view="home">
+<svg aria-hidden="true" style="display:none">
+  <symbol id="full" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+  <symbol id="timer" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l3 2"/></symbol>
+  <symbol id="arr" viewBox="0 0 24 24"><path d="M4 12h16M13 5l7 7-7 7"/></symbol>
+  <symbol id="camera" viewBox="0 0 24 24"><path d="M3 6.5h4L9 4h6l2 2.5h4v13H3Z"/><circle cx="12" cy="13" r="4"/></symbol>
+</svg>
+<main id="stage">
+  <canvas id="drive" aria-label="第一视角驾驶场景"></canvas>
+  <div id="loading" role="status">正在载入道路环境…</div>
+  <div id="home">
+    <header>
+      <div class="brand"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M5 34 14 6h4l-4 28Zm21 0L22 6h4l9 28Z" fill="currentColor"/><path d="M20 27v7m0-18v5m0-14v4" stroke="currentColor" stroke-width="2"/></svg>Road Simulation</div>
+      <div class="actions">
+        <button id="records"><svg><use href="#timer"/></svg>本机记录</button>
+        <button id="screen" title="全屏" aria-label="全屏"><svg><use href="#full"/></svg></button>
+      </div>
+    </header>
+    <section id="setup">
+      <div class="sceneRow">
+        <div>
+          <div id="locale">01 &nbsp; / &nbsp; EAST LANSING, MI</div>
+          <div class="heading"><h1 id="roadName">Grand River Ave</h1><div class="switch">
+            <button id="prev" aria-label="上一条路线"><svg style="transform:rotate(180deg)"><use href="#arr"/></svg></button>
+            <button id="next" aria-label="下一条路线"><svg><use href="#arr"/></svg></button>
+          </div></div>
+          <div id="descriptor">东向 · MSU 校园与商业街 · 1.79 km</div>
+        </div>
+        <div class="actions">
+          <button id="explore">自由预览</button>
+          <button id="capture" title="保存当前场景的 4K 图片"><svg><use href="#camera"/></svg>4K</button>
+        </div>
+      </div>
+      <form id="config">
+        <label>参与者编号<input id="participant" required value="P001" maxlength="24" pattern="[A-Za-z0-9_\-]{1,24}" title="1 至 24 位字母、数字、下划线或短横线" autocomplete="off" spellcheck="false"></label>
+        <label>标志类型<select id="mode"><option value="mixed">混合对照</option><option value="led">电子数字牌</option><option value="change">电子牌变速</option><option value="static">普通静态牌</option></select></label>
+        <label>驾驶方式<select id="control"><option value="cruise">定速巡航</option><option value="manual">手动控速</option></select></label>
+        <label>渲染分辨率<select id="resolution"><option value="3840">4K · 2160p</option><option value="2560">QHD · 1440p</option><option value="1920">FHD · 1080p</option><option value="1280">HD · 720p</option></select></label>
+        <button id="start" class="primary" disabled>开始实验<svg><use href="#arr"/></svg></button>
+      </form>
+      <div class="foot"><span>读清限速数字后立即按 <kbd>空格</kbd> &nbsp;·&nbsp; 每程 6 块标志</span><span id="storage">检查保存位置…</span></div>
+    </section>
+  </div>
+  <div id="playHUD" hidden>
+    <div id="progress"></div>
+    <button id="pause" title="暂停 (P)" aria-label="暂停"><svg viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="4"/></svg></button>
+    <div id="free" hidden>
+      <button id="backHome">退出预览</button><button id="freeToggle">行驶</button>
+      <input type="range" id="seek" min="0" max="1800" step="1" aria-label="预览位置">
+      <span id="at"></span><button id="shot">保存 4K</button>
+    </div>
+    <div id="touch" hidden><button id="slow">制动</button><button id="respond">看清数字</button><button id="gas">加速</button></div>
+  </div>
+  <div id="count" hidden></div>
+  <div id="notice" role="status" hidden></div>
+</main>
+<dialog id="modal">
+  <div id="intro" hidden>
+    <small>DRIVING TASK</small><h2>限速标志反应实验</h2>
+    <p id="brief"></p>
+    <p id="instruction">每次读清右侧新出现的限速数字，立即按一下空格并松开。不要提前按，也不用等到经过标志。</p>
+    <div class="keys"><kbd>空格</kbd> 确认看清　<kbd>↓</kbd> 制动　<kbd>↑</kbd> 加速　<kbd>←</kbd><kbd>→</kbd> 微调方向　<kbd>P</kbd> 暂停</div>
+    <p id="disclosure" class="hint"></p>
+    <div class="buttons"><button id="cancelStart">返回设置</button><button class="primary" id="ready">准备好了</button></div>
+  </div>
+  <div id="pausePanel" hidden>
+    <small>PAUSED</small><h2>已暂停</h2>
+    <p id="pauseText"></p><p id="pauseSave" class="hint"></p>
+    <div class="buttons"><button id="quit">结束并保存</button><button class="primary" id="resume">继续驾驶</button></div>
+  </div>
+  <div id="results" hidden>
+    <small id="summaryLabel"></small><h2 id="summaryTitle">本次反应时间</h2>
+    <div id="summary"></div><p id="quality" class="hint"></p><p id="saveResult" role="status"></p>
+    <div class="buttons"><button id="csv">反应 CSV</button><button id="trace">轨迹 CSV</button><button class="primary" id="done">返回设置</button></div>
+  </div>
+  <div id="history" hidden>
+    <small>LOCAL SESSIONS</small><h2>本机记录</h2>
+    <div id="historyList"></div><p id="historyNote" class="hint"></p>
+    <div class="buttons"><button id="allCSV">汇总反应 CSV</button><button id="closeRecords" class="primary">返回</button></div>
+  </div>
+</dialog>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
